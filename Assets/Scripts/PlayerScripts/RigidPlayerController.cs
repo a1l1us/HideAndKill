@@ -53,8 +53,9 @@ public class RigidPlayerController : MonoBehaviour
 
     void HandleMovement()
     {
-        Vector3 movementInput = 
-        rb.AddForce(force, ForceMode.Acceleration)
+        float movementXInput = pInputHandler.MovementInput.x;
+        float movementYInput = pInputHandler.MovementInput.y;
+        
     }
 
 
