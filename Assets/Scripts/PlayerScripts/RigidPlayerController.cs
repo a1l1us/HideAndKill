@@ -288,16 +288,6 @@ public class RigidPlayerController : NetworkBehaviour
     [SerializeField] private float wallRunCameraTilt = 12f;
     [SerializeField] private float wallRunTiltSpeed = 8f;
 
-    [Header("Shooting")]
-    [Tooltip("Bullets in a full magazine.")]
-    [SerializeField, Min(1)] private int magazineSize = 12;
-    [Tooltip("Bullets you carry in reserve at the start.")]
-    [SerializeField, Min(0)] private int startingReserveAmmo = 60;
-    [Tooltip("Minimum seconds between shots. Semi-auto: one shot per click, holding the button does nothing.")]
-    [SerializeField, Min(0f)] private float fireInterval = 0.25f;
-    [Tooltip("Seconds a reload takes. You cannot shoot while reloading.")]
-    [SerializeField, Min(0f)] private float reloadTime = 1.5f;
-
     [Header("References")]
     [SerializeField] private Camera playerCam;
     [SerializeField] private Rigidbody rb;
@@ -369,11 +359,7 @@ public class RigidPlayerController : NetworkBehaviour
     private float wallRunCooldownTimer;
 
     // Weapon
-    private int ammoInMagazine;
-    private int reserveAmmo;
-    private float nextFireTime;
-    private bool isReloading;
-    private float reloadEndTime;
+    private PlayerCombat combat;
 
     // Camera
     private float verticalRotation;
@@ -407,9 +393,9 @@ public class RigidPlayerController : NetworkBehaviour
     public PlayerMoveState CurrentState => HasControl ? moveState : netState.Value;
 
     /// <summary>Weapon state, handy for a HUD later.</summary>
-    public int AmmoInMagazine => ammoInMagazine;
-    public int ReserveAmmo => reserveAmmo;
-    public bool IsReloading => isReloading;
+    public int AmmoInMagazine => combat != null ? combat.AmmoInMagazine : 0;
+    public int ReserveAmmo => combat != null ? combat.ReserveAmmo : 0;
+    public bool IsReloading => combat != null && combat.IsReloading;
 
     // =====================================================================================
     //  Lifecycle / networking
@@ -421,6 +407,7 @@ public class RigidPlayerController : NetworkBehaviour
         if (rb == null) rb = GetComponent<Rigidbody>();
         if (playerCam == null) playerCam = GetComponentInChildren<Camera>(true);
         if (pInputHandler == null) pInputHandler = GetComponentInChildren<PlayerInputHandler>(true);
+        combat = GetComponent<PlayerCombat>();
         if (pInputHandler == null)
         {
             Debug.LogError("RigidPlayerController requires a PlayerInputHandler reference or child component.", this);
@@ -440,12 +427,7 @@ public class RigidPlayerController : NetworkBehaviour
         if (playerCam != null) camStandLocalPos = playerCam.transform.localPosition;
         desiredYaw = rb.rotation.eulerAngles.y;
 
-        // Start with a full magazine.
-        magazineSize = Mathf.Max(1, magazineSize);
-        ammoInMagazine = magazineSize;
-        reserveAmmo = Mathf.Max(0, startingReserveAmmo);
-
-        // Continuous collision detection prevents fast falls from tunneling through thin floors.
+// Continuous collision detection prevents fast falls from tunneling through thin floors.
         rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
 
         // This controller owns velocity and gravity completely.
@@ -591,8 +573,9 @@ public class RigidPlayerController : NetworkBehaviour
         desiredYaw = Mathf.Repeat(desiredYaw + mouseXRotation, 360f);
         if (playerCam != null)
         {
-            playerCam.transform.rotation = Quaternion.Euler(verticalRotation, desiredYaw, cameraTilt);
+            playerCam.transform.localRotation = Quaternion.Euler(verticalRotation, 0f, cameraTilt);
         }
+        if (combat != null) combat.SetCameraAim(verticalRotation, cameraTilt);
     }
 
     /// <summary>Lowers the camera by exactly the amount the capsule shrank while crouching / sliding.</summary>
@@ -613,70 +596,10 @@ public class RigidPlayerController : NetworkBehaviour
 
     private void HandleWeapon()
     {
-        // Finish a reload that has run its course.
-        if (isReloading && Time.time >= reloadEndTime) FinishReload();
-
-        // Reload wins if both buttons go down on the same frame.
-        if (reloadPressed) TryStartReload();
-        if (shootPressed) TryShoot();
+        if (combat == null) return;
+        if (reloadPressed) combat.RequestReload();
+        if (shootPressed && playerCam != null) combat.RequestFire(playerCam.transform.forward);
     }
-
-    private void TryShoot()
-    {
-        // Can't shoot mid-reload.
-        if (isReloading) return;
-
-        if (ammoInMagazine <= 0)
-        {
-            Debug.Log("Click - magazine empty. Press R to reload.");
-            return;
-        }
-
-        // Still between shots: the click is ignored (no buffering, no holding).
-        if (Time.time < nextFireTime) return;
-
-        ammoInMagazine--;
-        nextFireTime = Time.time + fireInterval;
-        Shoot();
-    }
-
-    /// <summary>Called once for every shot that actually fires. Replace the log with real bullets / hit detection.</summary>
-    private void Shoot()
-    {
-        Debug.Log($"Bang! Shot fired. Magazine: {ammoInMagazine}/{magazineSize}, reserve: {reserveAmmo}");
-
-        // TODO: spawn a projectile or raycast from playerCam here.
-        // In multiplayer, send a ServerRpc from here so the server decides what was hit.
-    }
-
-    private void TryStartReload()
-    {
-        if (isReloading) return;
-        if (ammoInMagazine >= magazineSize) return;   // already full
-
-        if (reserveAmmo <= 0)
-        {
-            Debug.Log("No reserve ammo to reload with.");
-            return;
-        }
-
-        isReloading = true;
-        reloadEndTime = Time.time + reloadTime;
-        Debug.Log($"Reloading... ({reloadTime:0.##}s)");
-    }
-
-    private void FinishReload()
-    {
-        int needed = magazineSize - ammoInMagazine;
-        int loaded = Mathf.Min(needed, reserveAmmo);
-
-        ammoInMagazine += loaded;
-        reserveAmmo -= loaded;
-        isReloading = false;
-
-        Debug.Log($"Reload complete. Magazine: {ammoInMagazine}/{magazineSize}, reserve: {reserveAmmo}");
-    }
-
     // =====================================================================================
     //  FixedUpdate (all movement) - owner only
     // =====================================================================================

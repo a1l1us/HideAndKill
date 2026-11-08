@@ -1,0 +1,247 @@
+using Unity.Netcode;
+using UnityEngine;
+using UnityEngine.UI;
+
+/// <summary>Server-authoritative health, ammunition, aim pitch, and dart spawning for a player.</summary>
+public sealed class PlayerCombat : NetworkBehaviour
+{
+    [Header("Health")]
+    [SerializeField, Min(1)] private int maxHealth = 100;
+
+    [Header("Ammunition")]
+    [SerializeField, Min(1)] private int magazineSize = 12;
+    [SerializeField, Min(0)] private int startingReserveAmmo = 60;
+    [SerializeField, Min(0f)] private float fireInterval = 0.25f;
+    [SerializeField, Min(0f)] private float reloadDuration = 1.5f;
+
+    [Header("Dart spawn")]
+    [SerializeField, Min(0f)] private float spawnForwardOffset = 0.72f;
+    [SerializeField, Min(0f)] private float spawnHeightOffset = 0.48f;
+
+    private readonly NetworkVariable<int> health = new NetworkVariable<int>(100, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private readonly NetworkVariable<int> magazineAmmo = new NetworkVariable<int>(12, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private readonly NetworkVariable<int> reserveAmmo = new NetworkVariable<int>(60, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private readonly NetworkVariable<bool> reloading = new NetworkVariable<bool>(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private readonly NetworkVariable<float> cameraPitch = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
+    private readonly NetworkVariable<float> cameraRoll = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
+
+    private Camera playerCamera;
+    private GameObject hudObject;
+    private Text healthText;
+    private Text ammoText;
+    private float nextFireTime;
+    private float reloadCompleteTime;
+
+    public int Health => health.Value;
+    public int MaxHealth => maxHealth;
+    public int AmmoInMagazine => magazineAmmo.Value;
+    public int ReserveAmmo => reserveAmmo.Value;
+    public bool IsReloading => reloading.Value;
+
+    private void Awake()
+    {
+        playerCamera = GetComponentInChildren<Camera>(true);
+    }
+
+    public override void OnNetworkSpawn()
+    {
+        health.OnValueChanged += OnIntegerChanged;
+        magazineAmmo.OnValueChanged += OnIntegerChanged;
+        reserveAmmo.OnValueChanged += OnIntegerChanged;
+        reloading.OnValueChanged += OnReloadChanged;
+        cameraPitch.OnValueChanged += OnCameraAimChanged;
+        cameraRoll.OnValueChanged += OnCameraAimChanged;
+
+        if (IsServer)
+        {
+            health.Value = maxHealth;
+            magazineAmmo.Value = magazineSize;
+            reserveAmmo.Value = startingReserveAmmo;
+        }
+
+        if (IsOwner) CreateHud();
+        ApplyCameraAim();
+        RefreshHud();
+    }
+
+    public override void OnNetworkDespawn()
+    {
+        health.OnValueChanged -= OnIntegerChanged;
+        magazineAmmo.OnValueChanged -= OnIntegerChanged;
+        reserveAmmo.OnValueChanged -= OnIntegerChanged;
+        reloading.OnValueChanged -= OnReloadChanged;
+        cameraPitch.OnValueChanged -= OnCameraAimChanged;
+        cameraRoll.OnValueChanged -= OnCameraAimChanged;
+        if (hudObject != null) Destroy(hudObject);
+    }
+
+    private void Update()
+    {
+        if (!IsServer || !reloading.Value || Time.time < reloadCompleteTime) return;
+
+        int amountToLoad = Mathf.Min(magazineSize - magazineAmmo.Value, reserveAmmo.Value);
+        magazineAmmo.Value += amountToLoad;
+        reserveAmmo.Value -= amountToLoad;
+        reloading.Value = false;
+    }
+
+    /// <summary>Called by the owning movement controller once per frame.</summary>
+    public void SetCameraAim(float pitch, float roll)
+    {
+        if (!IsSpawned || !IsOwner) return;
+
+        cameraPitch.Value = Mathf.Clamp(pitch, -89f, 89f);
+        cameraRoll.Value = Mathf.Clamp(roll, -45f, 45f);
+    }
+
+    public void RequestFire(Vector3 aimDirection)
+    {
+        if (!IsSpawned || !IsOwner || aimDirection.sqrMagnitude < 0.001f) return;
+        FireServerRpc(aimDirection.normalized);
+    }
+
+    public void RequestReload()
+    {
+        if (!IsSpawned || !IsOwner) return;
+        ReloadServerRpc();
+    }
+
+    [ServerRpc(RequireOwnership = true)]
+    private void FireServerRpc(Vector3 aimDirection)
+    {
+        if (health.Value <= 0 || reloading.Value || magazineAmmo.Value <= 0 || Time.time < nextFireTime) return;
+
+        GameObject dartPrefab = Resources.Load<GameObject>("Dart");
+        if (dartPrefab == null)
+        {
+            Debug.LogError("Dart prefab was not found at Assets/Resources/Dart.prefab.", this);
+            return;
+        }
+
+        aimDirection.Normalize();
+        Vector3 origin = transform.position + Vector3.up * spawnHeightOffset + aimDirection * spawnForwardOffset;
+        Quaternion rotation = Quaternion.LookRotation(aimDirection, Vector3.up) * Quaternion.Euler(90f, 0f, 0f);
+        GameObject dartObject = Instantiate(dartPrefab, origin, rotation);
+        DartProjectile dart = dartObject.GetComponent<DartProjectile>();
+        NetworkObject dartNetworkObject = dartObject.GetComponent<NetworkObject>();
+        if (dart == null || dartNetworkObject == null)
+        {
+            Debug.LogError("The Dart prefab needs both DartProjectile and NetworkObject components.", dartObject);
+            Destroy(dartObject);
+            return;
+        }
+
+        PlayerTeamVisual teamVisual = GetComponent<PlayerTeamVisual>();
+        dart.Launch(OwnerClientId, teamVisual != null ? teamVisual.TeamId : 0, aimDirection);
+        dartNetworkObject.Spawn(true);
+        magazineAmmo.Value--;
+        nextFireTime = Time.time + fireInterval;
+    }
+
+    [ServerRpc(RequireOwnership = true)]
+    private void ReloadServerRpc()
+    {
+        if (health.Value <= 0 || reloading.Value || magazineAmmo.Value >= magazineSize || reserveAmmo.Value <= 0) return;
+        reloading.Value = true;
+        reloadCompleteTime = Time.time + reloadDuration;
+    }
+
+    /// <summary>Damage is applied only on the server and only to an opposing team.</summary>
+    public void ApplyDamageServer(int damage, int attackingTeam)
+    {
+        if (!IsServer || damage <= 0 || health.Value <= 0) return;
+
+        PlayerTeamVisual teamVisual = GetComponent<PlayerTeamVisual>();
+        if (teamVisual != null && teamVisual.TeamId == attackingTeam) return;
+        health.Value = Mathf.Max(0, health.Value - damage);
+    }
+
+    private void OnCameraAimChanged(float previousValue, float newValue)
+    {
+        ApplyCameraAim();
+    }
+
+    private void ApplyCameraAim()
+    {
+        if (IsOwner || playerCamera == null) return;
+        playerCamera.transform.localRotation = Quaternion.Euler(cameraPitch.Value, 0f, cameraRoll.Value);
+    }
+
+    private void OnIntegerChanged(int previousValue, int newValue) => RefreshHud();
+    private void OnReloadChanged(bool previousValue, bool newValue) => RefreshHud();
+
+    private void CreateHud()
+    {
+        hudObject = new GameObject("Player HUD", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+        Canvas canvas = hudObject.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 100;
+        CanvasScaler scaler = hudObject.GetComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920f, 1080f);
+        scaler.matchWidthOrHeight = 0.5f;
+
+        RectTransform panel = CreateRect("Status Panel", hudObject.transform, new Vector2(0f, 1f), new Vector2(20f, -20f), new Vector2(300f, 94f), new Vector2(0f, 1f));
+        Image background = panel.gameObject.AddComponent<Image>();
+        background.color = new Color(0.025f, 0.04f, 0.06f, 0.78f);
+
+        healthText = CreateHudText("Health", panel, new Vector2(12f, -8f), new Vector2(276f, 36f), 25, TextAnchor.MiddleLeft);
+        ammoText = CreateHudText("Ammo", panel, new Vector2(12f, -49f), new Vector2(276f, 34f), 21, TextAnchor.MiddleLeft);
+        Text crosshair = CreateHudText("Crosshair", hudObject.transform, Vector2.zero, new Vector2(30f, 30f), 24, TextAnchor.MiddleCenter);
+        RectTransform crosshairRect = crosshair.rectTransform;
+        crosshairRect.anchorMin = new Vector2(0.5f, 0.5f);
+        crosshairRect.anchorMax = new Vector2(0.5f, 0.5f);
+        crosshairRect.pivot = new Vector2(0.5f, 0.5f);
+        crosshair.text = "+";
+        crosshair.color = new Color(1f, 1f, 1f, 0.9f);
+        RefreshHud();
+    }
+
+    private void RefreshHud()
+    {
+        if (healthText != null)
+        {
+            healthText.text = $"HP  {Health} / {MaxHealth}";
+            healthText.color = Health <= MaxHealth * 0.3f ? new Color(1f, 0.42f, 0.35f) : Color.white;
+        }
+
+        if (ammoText != null)
+        {
+            ammoText.text = IsReloading ? $"Reloading…   {ReserveAmmo} reserve" : $"Darts  {AmmoInMagazine} / {ReserveAmmo}";
+        }
+    }
+
+    private static Text CreateHudText(string objectName, Transform parent, Vector2 position, Vector2 size, int fontSize, TextAnchor alignment)
+    {
+        GameObject textObject = new GameObject(objectName, typeof(RectTransform), typeof(Text));
+        RectTransform rect = textObject.GetComponent<RectTransform>();
+        rect.SetParent(parent, false);
+        rect.anchorMin = new Vector2(0f, 1f);
+        rect.anchorMax = new Vector2(0f, 1f);
+        rect.pivot = new Vector2(0f, 1f);
+        rect.anchoredPosition = position;
+        rect.sizeDelta = size;
+
+        Text text = textObject.GetComponent<Text>();
+        text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        if (text.font == null) text.font = Font.CreateDynamicFontFromOSFont("Arial", fontSize);
+        text.fontSize = fontSize;
+        text.color = Color.white;
+        text.alignment = alignment;
+        text.raycastTarget = false;
+        return text;
+    }
+
+    private static RectTransform CreateRect(string objectName, Transform parent, Vector2 anchor, Vector2 position, Vector2 size, Vector2 pivot)
+    {
+        GameObject child = new GameObject(objectName, typeof(RectTransform));
+        RectTransform rect = child.GetComponent<RectTransform>();
+        rect.SetParent(parent, false);
+        rect.anchorMin = anchor;
+        rect.anchorMax = anchor;
+        rect.pivot = pivot;
+        rect.anchoredPosition = position;
+        rect.sizeDelta = size;
+        return rect;
+    }
+}
