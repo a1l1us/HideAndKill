@@ -1,5 +1,6 @@
 using Unity.Netcode;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 public enum MatchPhase : byte { WaitingForPlayers, Buy, Combat, WinState, MatchOver }
@@ -31,6 +32,14 @@ public sealed class MatchDirector : NetworkBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void InstallBootstrap()
     {
+        // MainMenuBootstrap creates a persistent NetworkManager. Map1 also had a
+        // scene-local manager, which can steal the Singleton/ownership and leave
+        // the host without the replicated director HUD. Keep the active session.
+        NetworkManager activeManager = NetworkManager.Singleton;
+        foreach (NetworkManager candidate in Object.FindObjectsByType<NetworkManager>(FindObjectsSortMode.None))
+            if (activeManager != null && candidate != activeManager) Object.Destroy(candidate.gameObject);
+        UIManager legacyMenu = Object.FindFirstObjectByType<UIManager>();
+        if (legacyMenu != null && SceneManager.GetActiveScene().name == "Map1") Object.Destroy(legacyMenu.gameObject);
         if (Object.FindFirstObjectByType<MatchDirectorBootstrap>() == null)
             new GameObject("Match Director Bootstrap").AddComponent<MatchDirectorBootstrap>();
     }
@@ -42,7 +51,9 @@ public sealed class MatchDirector : NetworkBehaviour
         round.OnValueChanged += OnRoundChanged; teamOneWins.OnValueChanged += OnScoreChanged; teamTwoWins.OnValueChanged += OnScoreChanged;
         stealLever.OnValueChanged += OnStealLeverChanged;
         if (IsServer) { phase.Value = MatchPhase.WaitingForPlayers; deadline.Value = 0; round.Value = 1; }
-        if (IsClient) BuildHud(); RefreshHud();
+        // Host is both server and client. Building for either side also covers
+        // listen servers whose NGO spawn callback arrives before client setup.
+        if (IsClient || IsServer) BuildHud(); RefreshHud();
     }
     public override void OnNetworkDespawn()
     {
@@ -53,6 +64,7 @@ public sealed class MatchDirector : NetworkBehaviour
     }
     private void Update()
     {
+        if ((IsClient || IsServer) && canvas == null) BuildHud();
         // The host/server counts as one player. Do not consume buy time until a second
         // client has completed NGO connection and appears in ConnectedClients.
         if (IsServer && phase.Value == MatchPhase.WaitingForPlayers && NetworkManager.ConnectedClients.Count >= 2)
@@ -124,6 +136,15 @@ internal sealed class MatchDirectorBootstrap : MonoBehaviour
     {
         if (spawned || MatchDirector.Instance != null) return;
         NetworkManager manager = NetworkManager.Singleton;
+        // Remove the old manager embedded in Map1 after the persistent menu-created
+        // session manager has initialized. This runs after scene Awake ordering.
+        if (manager != null && SceneManager.GetActiveScene().name == "Map1")
+        {
+            foreach (NetworkManager candidate in Object.FindObjectsByType<NetworkManager>(FindObjectsSortMode.None))
+                if (candidate != manager) Object.Destroy(candidate.gameObject);
+            UIManager legacyMenu = Object.FindFirstObjectByType<UIManager>();
+            if (legacyMenu != null) Object.Destroy(legacyMenu.gameObject);
+        }
         if (manager == null || !manager.IsListening || !manager.IsServer) return;
         GameObject go = new GameObject("Match Director");
         go.AddComponent<NetworkObject>();

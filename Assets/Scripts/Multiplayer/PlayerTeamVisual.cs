@@ -15,6 +15,8 @@ public sealed class PlayerTeamVisual : NetworkBehaviour
     private readonly NetworkVariable<int> teamId = new NetworkVariable<int>(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
     private Renderer[] playerRenderers;
     private MaterialPropertyBlock propertyBlock;
+    private Transform teamModelRoot;
+    private int displayedTeam = -1;
 
     public int TeamId => teamId.Value;
 
@@ -31,6 +33,7 @@ public sealed class PlayerTeamVisual : NetworkBehaviour
         {
             teamId.Value = OwnerClientId == NetworkManager.ServerClientId ? TeamOne : TeamTwo;
         }
+        ApplyTeamModel();
         ApplyTeamColor();
 
         // Separate the two sides at spawn so they do not begin inside one another.
@@ -49,7 +52,59 @@ public sealed class PlayerTeamVisual : NetworkBehaviour
 
     private void OnTeamChanged(int previousValue, int newValue)
     {
+        ApplyTeamModel();
         ApplyTeamColor();
+    }
+
+    private void ApplyTeamModel()
+    {
+        if (teamId.Value == 0 || displayedTeam == teamId.Value) return;
+        Transform anchor = transform.Find("Player_model");
+        if (anchor == null) anchor = transform;
+
+        // Hide the prototype primitive body while preserving the controller,
+        // capsule, camera and input hierarchy.
+        foreach (Renderer r in anchor.GetComponentsInChildren<Renderer>(true)) r.enabled = false;
+        if (teamModelRoot != null) Destroy(teamModelRoot.gameObject);
+
+        string resource = teamId.Value == TeamOne ? "Team1Model" : "Team2Model";
+        GameObject modelPrefab = Resources.Load<GameObject>(resource);
+        if (modelPrefab == null)
+        {
+            Debug.LogError($"Missing Resources/{resource}.prefab team model.", this);
+            return;
+        }
+        GameObject model = Instantiate(modelPrefab, anchor, false);
+        model.name = resource;
+        model.transform.localPosition = Vector3.zero;
+        model.transform.localRotation = Quaternion.identity;
+        model.transform.localScale = Vector3.one;
+        // Model meshes are authored with their feet near local y=0, but the
+        // Player_model anchor is elevated relative to the Rigidbody origin.
+        // Align the mesh's lowest point with the capsule's actual bottom.
+        CapsuleCollider capsule = GetComponent<CapsuleCollider>();
+        if (capsule != null)
+        {
+            Renderer[] modelRenderers = model.GetComponentsInChildren<Renderer>(true);
+            if (modelRenderers.Length > 0)
+            {
+                float meshBottom = float.PositiveInfinity;
+                foreach (Renderer renderer in modelRenderers) meshBottom = Mathf.Min(meshBottom, renderer.bounds.min.y);
+                float colliderBottom = capsule.bounds.min.y;
+                model.transform.position += Vector3.up * (colliderBottom - meshBottom);
+            }
+        }
+        teamModelRoot = model.transform;
+        displayedTeam = teamId.Value;
+        if (IsOwner)
+            foreach (Renderer renderer in model.GetComponentsInChildren<Renderer>(true)) renderer.enabled = false;
+        if (!IsOwner)
+        {
+            TeamOutline outline = model.GetComponent<TeamOutline>();
+            if (outline == null) outline = model.AddComponent<TeamOutline>();
+            outline.Build(teamId.Value == TeamOne ? new Color(0.1f, 1f, 0.2f, 1f) : new Color(1f, 0.12f, 0.1f, 1f));
+        }
+        playerRenderers = GetComponentsInChildren<Renderer>(true);
     }
 
     private void ApplyTeamColor()

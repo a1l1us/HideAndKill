@@ -101,6 +101,9 @@ public sealed class MainMenuBootstrap : MonoBehaviour
             GameObject dartPrefab = Resources.Load<GameObject>("Dart");
             if (dartPrefab != null) networkManager.AddNetworkPrefab(dartPrefab);
             else Debug.LogError("Dart prefab was not found at Assets/Resources/Dart.prefab.");
+            GameObject bulletPickupPrefab = Resources.Load<GameObject>("BulletPickup");
+            if (bulletPickupPrefab != null) networkManager.AddNetworkPrefab(bulletPickupPrefab);
+            else Debug.LogError("Bullet pickup prefab was not found at Assets/Resources/BulletPickup.prefab.");
             networkManager.OnClientConnectedCallback += OnClientConnected;
             networkManager.OnClientDisconnectCallback += OnClientDisconnected;
         }

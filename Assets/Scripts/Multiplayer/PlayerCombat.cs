@@ -9,10 +9,9 @@ public sealed class PlayerCombat : NetworkBehaviour
     [SerializeField, Min(1)] private int maxHealth = 100;
 
     [Header("Ammunition")]
-    [SerializeField, Min(1)] private int magazineSize = 12;
-    [SerializeField, Min(0)] private int startingReserveAmmo = 60;
+    [SerializeField, Min(1)] private int magazineSize = 1;
+    [SerializeField, Min(0)] private int startingReserveAmmo = 0;
     [SerializeField, Min(0f)] private float fireInterval = 0.25f;
-    [SerializeField, Min(0f)] private float reloadDuration = 1.5f;
 
     [Header("Dart spawn")]
     [SerializeField, Min(0f)] private float spawnForwardOffset = 0.72f;
@@ -30,7 +29,6 @@ public sealed class PlayerCombat : NetworkBehaviour
     private Text healthText;
     private Text ammoText;
     private float nextFireTime;
-    private float reloadCompleteTime;
 
     public int Health => health.Value;
     public int MaxHealth => maxHealth;
@@ -56,8 +54,8 @@ public sealed class PlayerCombat : NetworkBehaviour
         if (IsServer)
         {
             health.Value = maxHealth;
-            magazineAmmo.Value = magazineSize;
-            reserveAmmo.Value = startingReserveAmmo;
+            magazineAmmo.Value = 1;
+            reserveAmmo.Value = 0;
         }
 
         if (IsOwner) CreateHud();
@@ -78,12 +76,8 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     private void Update()
     {
-        if (!IsServer || !reloading.Value || Time.time < reloadCompleteTime) return;
-
-        int amountToLoad = Mathf.Min(magazineSize - magazineAmmo.Value, reserveAmmo.Value);
-        magazineAmmo.Value += amountToLoad;
-        reserveAmmo.Value -= amountToLoad;
-        reloading.Value = false;
+        // Ownership can become available a frame after NGO spawn on listen hosts.
+        if (IsOwner && hudObject == null) CreateHud();
     }
 
     /// <summary>Called by the owning movement controller once per frame.</summary>
@@ -103,15 +97,15 @@ public sealed class PlayerCombat : NetworkBehaviour
 
     public void RequestReload()
     {
-        if (!IsSpawned || !IsOwner) return;
-        ReloadServerRpc();
+        // The one-shot weapon has no reload action. Ammunition is restored by
+        // scoring a kill, breaking armor, or collecting an ammo pickup.
     }
 
     [ServerRpc(RequireOwnership = true)]
     private void FireServerRpc(Vector3 aimDirection)
     {
         if (MatchDirector.Instance != null && MatchDirector.Instance.Phase != MatchPhase.Combat) return;
-        if (health.Value <= 0 || reloading.Value || magazineAmmo.Value <= 0 || Time.time < nextFireTime) return;
+        if (health.Value <= 0 || magazineAmmo.Value <= 0 || Time.time < nextFireTime) return;
 
         GameObject dartPrefab = Resources.Load<GameObject>("Dart");
         if (dartPrefab == null)
@@ -136,17 +130,42 @@ public sealed class PlayerCombat : NetworkBehaviour
         PlayerTeamVisual teamVisual = GetComponent<PlayerTeamVisual>();
         dart.Launch(OwnerClientId, teamVisual != null ? teamVisual.TeamId : 0, aimDirection);
         dartNetworkObject.Spawn(true);
-        magazineAmmo.Value--;
+        magazineAmmo.Value = 0;
         nextFireTime = Time.time + fireInterval;
     }
 
-    [ServerRpc(RequireOwnership = true)]
-    private void ReloadServerRpc()
+    [ServerRpc(RequireOwnership = true)] private void ReloadServerRpc() { }
+
+    public void RestoreBulletServer()
     {
-        if (MatchDirector.Instance != null && MatchDirector.Instance.Phase != MatchPhase.Combat) return;
-        if (health.Value <= 0 || reloading.Value || magazineAmmo.Value >= magazineSize || reserveAmmo.Value <= 0) return;
-        reloading.Value = true;
-        reloadCompleteTime = Time.time + reloadDuration;
+        if (!IsServer || health.Value <= 0) return;
+        magazineAmmo.Value = 1;
+    }
+
+    public bool TryCollectBulletServer()
+    {
+        if (!IsServer || health.Value <= 0 || magazineAmmo.Value >= 1) return false;
+        magazineAmmo.Value = 1;
+        return true;
+    }
+
+    /// <summary>Resolves a dart impact. Armor absorbs one shot; otherwise the hit is lethal.</summary>
+    public bool ApplyShotServer(int attackingTeam, out bool armorBroken, out bool killed)
+    {
+        armorBroken = false;
+        killed = false;
+        if (!IsServer || health.Value <= 0) return false;
+        PlayerTeamVisual teamVisual = GetComponent<PlayerTeamVisual>();
+        if (teamVisual != null && teamVisual.TeamId == attackingTeam) return false;
+        LocalBuyMenu loadout = GetComponent<LocalBuyMenu>();
+        if (loadout != null && loadout.AbsorbShotServer())
+        {
+            armorBroken = true;
+            return true;
+        }
+        health.Value = 0;
+        killed = true;
+        return true;
     }
 
     /// <summary>Damage is applied only on the server and only to an opposing team.</summary>

@@ -2,6 +2,7 @@
 using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem;
 using UnityEngine.SocialPlatforms;
 
 [RequireComponent(typeof(CapsuleCollider))]
@@ -148,6 +149,7 @@ public class RigidPlayerController : MonoBehaviour
 */
 using Unity.Netcode;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 /// <summary>Movement state, replicated to other players so they can match colliders / animation.</summary>
 public enum PlayerMoveState : byte
@@ -360,11 +362,11 @@ public class RigidPlayerController : NetworkBehaviour
 
     // Weapon
     private PlayerCombat combat;
+    private PlayerPowerAbilities powers;
 
     // Camera
     private float verticalRotation;
     private float cameraTilt;
-    private float pendingYawRotation;
     private float desiredYaw;
 
     // =====================================================================================
@@ -408,6 +410,8 @@ public class RigidPlayerController : NetworkBehaviour
         if (playerCam == null) playerCam = GetComponentInChildren<Camera>(true);
         if (pInputHandler == null) pInputHandler = GetComponentInChildren<PlayerInputHandler>(true);
         combat = GetComponent<PlayerCombat>();
+        powers = GetComponent<PlayerPowerAbilities>();
+        if (powers == null) powers = gameObject.AddComponent<PlayerPowerAbilities>();
         if (pInputHandler == null)
         {
             Debug.LogError("RigidPlayerController requires a PlayerInputHandler reference or child component.", this);
@@ -489,6 +493,7 @@ public class RigidPlayerController : NetworkBehaviour
         }
 
         rb.isKinematic = !control;
+        rb.interpolation = RigidbodyInterpolation.Interpolate;
         if (pInputHandler != null) pInputHandler.enabled = control;
 
         if (control)
@@ -523,9 +528,18 @@ public class RigidPlayerController : NetworkBehaviour
         if (!HasControl) return;
 
         ReadInput();
+        ReadPowerInput();
         HandleRotation();
         HandleCameraHeight();
         HandleWeapon();
+    }
+
+    private void ReadPowerInput()
+    {
+        Keyboard keyboard = Keyboard.current;
+        if (powers == null || keyboard == null) return;
+        if (keyboard.qKey.wasPressedThisFrame && playerCam != null)
+            powers.RequestSelectedPower(playerCam.transform.position, playerCam.transform.forward);
     }
 
     private void ReadInput()
@@ -568,12 +582,16 @@ public class RigidPlayerController : NetworkBehaviour
         }
         cameraTilt = Mathf.Lerp(cameraTilt, targetTilt, 1f - Mathf.Exp(-wallRunTiltSpeed * Time.deltaTime));
 
-        // Keep camera look responsive at render rate. Root yaw is still applied by physics.
-        pendingYawRotation += mouseXRotation;
+        // Keep the owner camera responsive at render rate. Root yaw is applied
+        // from the accumulated absolute yaw in FixedUpdate, avoiding relative
+        // MoveRotation deltas against an interpolated Rigidbody pose.
         desiredYaw = Mathf.Repeat(desiredYaw + mouseXRotation, 360f);
         if (playerCam != null)
         {
-            playerCam.transform.localRotation = Quaternion.Euler(verticalRotation, 0f, cameraTilt);
+            // Camera yaw tracks mouse input between physics steps, while the body
+            // and collider continue rotating only on FixedUpdate.
+            float localYaw = Mathf.DeltaAngle(transform.eulerAngles.y, desiredYaw);
+            playerCam.transform.localRotation = Quaternion.Euler(verticalRotation, localYaw, cameraTilt);
         }
         if (combat != null) combat.SetCameraAim(verticalRotation, cameraTilt);
     }
@@ -612,17 +630,24 @@ public class RigidPlayerController : NetworkBehaviour
             return;
         }
 
+        // Rotate the physics root only during the physics step. Changing its
+        // Transform from Update can desynchronize the capsule and Rigidbody and
+        // inject apparent vertical motion when turning, even while frozen.
+        Quaternion facingRotation = Quaternion.Euler(0f, desiredYaw, 0f);
+        rb.MoveRotation(facingRotation);
+
+        // Buy/wait phases freeze owner-simulated movement. Combat actions are
+        // separately gated in PlayerCombat on the server.
+        if (MatchDirector.Instance != null &&
+            (MatchDirector.Instance.Phase == MatchPhase.WaitingForPlayers || MatchDirector.Instance.Phase == MatchPhase.Buy))
+        {
+            rb.linearVelocity = Vector3.zero;
+            return;
+        }
+
         float dt = Time.fixedDeltaTime;
         Vector3 v = rb.linearVelocity;
-
-        Quaternion facingRotation = rb.rotation;
-        if (Mathf.Abs(pendingYawRotation) > 0.0001f)
-        {
-            facingRotation = rb.rotation * Quaternion.Euler(0f, pendingYawRotation, 0f);
-            rb.MoveRotation(facingRotation);
-            pendingYawRotation = 0f;
-        }
-        facingRotation = Quaternion.Euler(0f, desiredYaw, 0f);
+        if (powers != null) powers.ApplyGrapplePull(ref v, dt);
 
         TickTimers(dt);
 
@@ -871,9 +896,10 @@ public class RigidPlayerController : NetworkBehaviour
                 Vector3 wishDir = projectedWish.normalized;
 
                 // Crouched: slow walk, no sprinting. Otherwise walk / sprint.
-                float targetSpeed = moveState == PlayerMoveState.Crouching
+                float powerSpeed = powers != null && powers.IsStimActive ? powers.StimSpeedMultiplier : 1f;
+                float targetSpeed = (moveState == PlayerMoveState.Crouching
                     ? crouchSpeed
-                    : ((sprintHeld && moveInput.y > 0.1f) ? sprintSpeed : moveSpeed);
+                    : ((sprintHeld && moveInput.y > 0.1f) ? sprintSpeed : moveSpeed)) * powerSpeed;
                 float wishSpeed = targetSpeed * Mathf.Min(inputMagnitude, 1f);
 
                 float addSpeed = wishSpeed - Vector3.Dot(planar, wishDir);
@@ -1043,7 +1069,8 @@ public class RigidPlayerController : NetworkBehaviour
 
             // Only the speed gained *along the wish direction* is limited, so turning while strafing
             // gains speed and steering at speed keeps your momentum.
-            float addSpeed = airSpeedCap * inputMagnitude - Vector3.Dot(horizontal, wishDir);
+            float stimSpeed = powers != null && powers.IsStimActive ? powers.StimSpeedMultiplier : 1f;
+            float addSpeed = airSpeedCap * stimSpeed * inputMagnitude - Vector3.Dot(horizontal, wishDir);
             if (addSpeed > 0f)
             {
                 float accel = Mathf.Min(airAcceleration * dt, addSpeed);

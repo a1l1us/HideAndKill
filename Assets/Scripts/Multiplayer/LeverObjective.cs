@@ -1,5 +1,6 @@
 using Unity.Netcode;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 /// <summary>Networked objective. Add NetworkObject and configure a unique index on three scene instances.</summary>
 [RequireComponent(typeof(NetworkObject))]
@@ -14,7 +15,8 @@ public sealed class LeverObjective : NetworkBehaviour
     private void Update()
     {
         if(!IsOwnerPlayerLocal())return;
-        if(!isOpen.Value||flicked.Value||!Input.GetKeyDown(KeyCode.E))return;
+        Keyboard keyboard=Keyboard.current;
+        if(!isOpen.Value||flicked.Value||keyboard==null||!keyboard.eKey.wasPressedThisFrame)return;
         Camera cam=Camera.main;if(cam==null)return;
         if(!Physics.Raycast(cam.transform.position,cam.transform.forward,out RaycastHit hit,interactionRange)|| (hit.collider.transform!=transform&&!hit.collider.transform.IsChildOf(transform)))return;
         RequestFlickServerRpc();

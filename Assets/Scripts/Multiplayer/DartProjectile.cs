@@ -67,7 +67,22 @@ public sealed class DartProjectile : NetworkBehaviour
         if (hitPlayer != null && hitPlayer.OwnerClientId == shooterClientId) return;
 
         consumed = true;
-        if (hitPlayer != null) hitPlayer.ApplyDamageServer(damage, shooterTeam);
+        if (hitPlayer != null)
+        {
+            bool armorBroken;
+            bool killed;
+            bool validEnemyHit = hitPlayer.ApplyShotServer(shooterTeam, out armorBroken, out killed);
+            if (validEnemyHit && (armorBroken || killed) && NetworkManager.Singleton.ConnectedClients.TryGetValue(shooterClientId, out NetworkClient shooterClient) && shooterClient.PlayerObject != null)
+            {
+                PlayerCombat shooter = shooterClient.PlayerObject.GetComponent<PlayerCombat>();
+                if (shooter != null) shooter.RestoreBulletServer();
+                if (killed)
+                {
+                    LocalBuyMenu economy = shooterClient.PlayerObject.GetComponent<LocalBuyMenu>();
+                    if (economy != null) economy.AwardKill();
+                }
+            }
+        }
         DespawnDart();
     }
 

@@ -42,9 +42,7 @@ public sealed class MatchRules : ScriptableObject
     [Min(0)] public int flashbangPrice = 200;
     [Min(0)] public int grenadePrice = 300;
     [Min(0)] public int armorPrice = 600;
-    [Min(0)] public int smokePrice = 250;
 
     [Header("Proposed item values")]
     [Min(0)] public int armorDamageReductionPercent = 30;
-    [Min(0)] public float smokeDurationSeconds = 8f;
 }
