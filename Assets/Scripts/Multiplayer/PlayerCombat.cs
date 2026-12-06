@@ -41,6 +41,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     private void Awake()
     {
         playerCamera = GetComponentInChildren<Camera>(true);
+        if (GetComponent<LocalBuyMenu>() == null) gameObject.AddComponent<LocalBuyMenu>();
     }
 
     public override void OnNetworkSpawn()
@@ -109,6 +110,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     [ServerRpc(RequireOwnership = true)]
     private void FireServerRpc(Vector3 aimDirection)
     {
+        if (MatchDirector.Instance != null && MatchDirector.Instance.Phase != MatchPhase.Combat) return;
         if (health.Value <= 0 || reloading.Value || magazineAmmo.Value <= 0 || Time.time < nextFireTime) return;
 
         GameObject dartPrefab = Resources.Load<GameObject>("Dart");
@@ -141,6 +143,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     [ServerRpc(RequireOwnership = true)]
     private void ReloadServerRpc()
     {
+        if (MatchDirector.Instance != null && MatchDirector.Instance.Phase != MatchPhase.Combat) return;
         if (health.Value <= 0 || reloading.Value || magazineAmmo.Value >= magazineSize || reserveAmmo.Value <= 0) return;
         reloading.Value = true;
         reloadCompleteTime = Time.time + reloadDuration;

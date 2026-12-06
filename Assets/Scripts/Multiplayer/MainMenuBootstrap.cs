@@ -11,7 +11,7 @@ using UnityEngine.UI;
 public sealed class MainMenuBootstrap : MonoBehaviour
 {
     [SerializeField] private GameObject playerPrefab;
-    [SerializeField] private string gameplaySceneName = "thingy";
+    [SerializeField] private string gameplaySceneName = "Map1";
     [SerializeField] private ushort port = 7777;
 
     private NetworkManager networkManager;
@@ -356,3 +356,4 @@ public sealed class MainMenuBootstrap : MonoBehaviour
         rect.offsetMax = insetMax ?? Vector2.zero;
     }
 }
+
