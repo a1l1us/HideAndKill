@@ -7,6 +7,7 @@ Shader "HideAndKill/TeamOutline"
         Pass
         {
             Name "TeamOutline"
+            Tags { "LightMode"="SRPDefaultUnlit" }
             Cull Front
             ZWrite Off
             ZTest LEqual

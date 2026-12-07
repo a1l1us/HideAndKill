@@ -18,7 +18,6 @@ public class PlayerInputHandler : MonoBehaviour
     [SerializeField] private string movement = "Movement";
     [SerializeField] private string rotation = "Rotation";
     [SerializeField] private string jump = "Jump";
-    [SerializeField] private string sprint = "Sprint";
     [SerializeField] private string crouch = "Crouch";
     [SerializeField] private string shoot = "Shoot";
     [SerializeField] private string reload = "Reload";
@@ -29,7 +28,6 @@ public class PlayerInputHandler : MonoBehaviour
     private InputAction movementAction;
     private InputAction rotationAction;
     private InputAction jumpAction;
-    private InputAction sprintAction;
     private InputAction crouchAction;
     private InputAction shootAction;
     private InputAction reloadAction;
@@ -37,8 +35,6 @@ public class PlayerInputHandler : MonoBehaviour
     public Vector2 MovementInput { get; private set; }
     public Vector2 RotationInput { get; private set; }
     public bool JumpTriggered { get; private set; }
-    public bool SprintTriggered { get; private set; }
-    public bool SprintHeld => SprintTriggered;
     public bool CrouchHeld { get; private set; }
     public bool ShootHeld { get; private set; }
     public bool ReloadHeld { get; private set; }
@@ -60,7 +56,6 @@ public class PlayerInputHandler : MonoBehaviour
         movementAction = actionMap.FindAction(movement, true);
         rotationAction = actionMap.FindAction(rotation, true);
         jumpAction = actionMap.FindAction(jump, true);
-        sprintAction = actionMap.FindAction(sprint, true);
         crouchAction = actionMap.FindAction(crouch, true);
 
         // Shooting and reloading are optional until those actions are added to the asset.
@@ -80,9 +75,6 @@ public class PlayerInputHandler : MonoBehaviour
 
         jumpAction.performed += _ => JumpTriggered = true;
         jumpAction.canceled += _ => JumpTriggered = false;
-
-        sprintAction.performed += _ => SprintTriggered = true;
-        sprintAction.canceled += _ => SprintTriggered = false;
 
         crouchAction.performed += _ => CrouchHeld = true;
         crouchAction.canceled += _ => CrouchHeld = false;
@@ -118,7 +110,6 @@ public class PlayerInputHandler : MonoBehaviour
         MovementInput = Vector2.zero;
         RotationInput = Vector2.zero;
         JumpTriggered = false;
-        SprintTriggered = false;
         CrouchHeld = false;
         ShootHeld = false;
         ReloadHeld = false;

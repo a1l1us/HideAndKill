@@ -10,7 +10,6 @@ public class RigidPlayerController : MonoBehaviour
 {
     [Header("Movement Attributes")]
     [SerializeField] private float moveSpeed;
-    [SerializeField] private float sprintSpeed;
     [SerializeField] private float groundedLinearDamp;
     [SerializeField] private float airLinearDamp;
     [Header("Jumping Attributes")]
@@ -162,7 +161,7 @@ public enum PlayerMoveState : byte
 }
 
 /// <summary>
-/// Rigidbody first-person controller: walk / sprint / crouch, slopes, sliding, wall running, bunny hopping,
+/// Rigidbody first-person controller: walking / crouch, slopes, sliding, wall running, bunny hopping,
 /// semi-auto shooting with reloading, and owner-authoritative multiplayer (Netcode for GameObjects 2.x).
 ///
 /// Required on the player prefab:
@@ -172,7 +171,7 @@ public enum PlayerMoveState : byte
 ///
 /// PlayerInputHandler must expose:
 ///   Vector2 MovementInput, Vector2 RotationInput, bool JumpTriggered,
-///   bool SprintHeld, bool CrouchHeld, bool ShootHeld, and bool ReloadHeld.
+///   bool CrouchHeld, bool ShootHeld, and bool ReloadHeld.
 /// JumpTriggered must remain true while the button is held to support hold-to-bhop.
 /// ShootHeld / ReloadHeld should be true while the button is down. This script detects the press itself,
 /// so holding left click can never fire more than one shot.
@@ -186,10 +185,8 @@ public class RigidPlayerController : NetworkBehaviour
     // =====================================================================================
 
     [Header("Movement Attributes")]
-    [Tooltip("Walking speed in m/s.")]
-    [SerializeField] private float moveSpeed = 7f;
-    [Tooltip("Sprint speed in m/s. Applies while sprint is held and you push forward.")]
-    [SerializeField] private float sprintSpeed = 10f;
+    [Tooltip("Default walking speed in m/s.")]
+    [SerializeField] private float moveSpeed = 9f;
     [Tooltip("How quickly you reach your target speed on the ground. Keep this >= Ground Friction.")]
     [SerializeField] private float groundAcceleration = 10f;
     [Tooltip("How quickly you lose speed on the ground (also what slows you after a landing without a hop).")]
@@ -331,7 +328,6 @@ public class RigidPlayerController : NetworkBehaviour
     private bool prevJumpHeld;
     private bool crouchHeld;
     private bool prevCrouchHeld;
-    private bool sprintHeld;
     private bool shootHeld;
     private bool prevShootHeld;
     private bool shootPressed;
@@ -554,8 +550,6 @@ public class RigidPlayerController : NetworkBehaviour
         if (crouchHeld && !prevCrouchHeld) slideBufferTimer = slideBufferTime;
         prevCrouchHeld = crouchHeld;
 
-        sprintHeld = pInputHandler.SprintHeld;
-
         // Semi-auto: a shot / reload only registers on the frame the button goes down, never while it is held.
         shootHeld = pInputHandler.ShootHeld;
         shootPressed = shootHeld && !prevShootHeld;
@@ -651,9 +645,23 @@ public class RigidPlayerController : NetworkBehaviour
 
         TickTimers(dt);
 
-        // 1) Ground probe ------------------------------------------------------------
+        // A grapple must be allowed to lift the player away from the surface.
+        // Ground snapping/friction otherwise cancels the vertical component of
+        // the pull and pins the player to the floor until they jump.
+        bool grappled = powers != null && powers.IsGrappling;
         bool wasGrounded = isGrounded;
-        ProbeGroundState(wasGrounded);
+        if (grappled)
+        {
+            isGrounded = false;
+            groundGap = 0f;
+            groundNormal = Vector3.up;
+            if (moveState == PlayerMoveState.Grounded || moveState == PlayerMoveState.Crouching || moveState == PlayerMoveState.Sliding)
+                moveState = PlayerMoveState.Airborne;
+        }
+        else
+        {
+            ProbeGroundState(wasGrounded);
+        }
 
         if (isGrounded)
         {
@@ -895,11 +903,11 @@ public class RigidPlayerController : NetworkBehaviour
             {
                 Vector3 wishDir = projectedWish.normalized;
 
-                // Crouched: slow walk, no sprinting. Otherwise walk / sprint.
+                // Crouching remains slower; normal movement uses one speed.
                 float powerSpeed = powers != null && powers.IsStimActive ? powers.StimSpeedMultiplier : 1f;
                 float targetSpeed = (moveState == PlayerMoveState.Crouching
                     ? crouchSpeed
-                    : ((sprintHeld && moveInput.y > 0.1f) ? sprintSpeed : moveSpeed)) * powerSpeed;
+                    : moveSpeed) * powerSpeed;
                 float wishSpeed = targetSpeed * Mathf.Min(inputMagnitude, 1f);
 
                 float addSpeed = wishSpeed - Vector3.Dot(planar, wishDir);

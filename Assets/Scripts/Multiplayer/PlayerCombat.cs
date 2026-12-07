@@ -35,11 +35,13 @@ public sealed class PlayerCombat : NetworkBehaviour
     public int AmmoInMagazine => magazineAmmo.Value;
     public int ReserveAmmo => reserveAmmo.Value;
     public bool IsReloading => reloading.Value;
+    public float AimPitch => cameraPitch.Value;
 
     private void Awake()
     {
         playerCamera = GetComponentInChildren<Camera>(true);
         if (GetComponent<LocalBuyMenu>() == null) gameObject.AddComponent<LocalBuyMenu>();
+        if (GetComponent<PlayerThrowableAbilities>() == null) gameObject.AddComponent<PlayerThrowableAbilities>();
     }
 
     public override void OnNetworkSpawn()
@@ -140,6 +142,17 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         if (!IsServer || health.Value <= 0) return;
         magazineAmmo.Value = 1;
+    }
+
+    /// <summary>Restores the one-shot loadout and health at the start of a new round.</summary>
+    public void ResetForRoundServer()
+    {
+        if (!IsServer) return;
+        health.Value = maxHealth;
+        magazineAmmo.Value = 1;
+        reserveAmmo.Value = 0;
+        reloading.Value = false;
+        nextFireTime = 0f;
     }
 
     public bool TryCollectBulletServer()

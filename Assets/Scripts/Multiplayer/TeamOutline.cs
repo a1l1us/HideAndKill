@@ -17,9 +17,13 @@ public sealed class TeamOutline : MonoBehaviour
             if (!source.enabled || source.sharedMesh == null) continue;
             GameObject shell = new GameObject(source.name + " Outline", typeof(SkinnedMeshRenderer));
             shell.transform.SetParent(source.transform.parent, false);
+            // The shell is a sibling so it uses the same skinned local space.
+            shell.transform.localPosition = source.transform.localPosition;
+            shell.transform.localRotation = source.transform.localRotation;
+            shell.transform.localScale = source.transform.localScale;
             SkinnedMeshRenderer outline = shell.GetComponent<SkinnedMeshRenderer>();
             outline.sharedMesh = source.sharedMesh; outline.bones = source.bones; outline.rootBone = source.rootBone;
-            outline.localBounds = source.localBounds; outline.updateWhenOffscreen = source.updateWhenOffscreen;
+            outline.localBounds = source.localBounds; outline.localBounds.Expand(width * 2f); outline.updateWhenOffscreen = source.updateWhenOffscreen;
             outline.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; outline.receiveShadows = false;
             outline.sharedMaterial = MakeMaterial(shader, color);
         }

@@ -12,7 +12,7 @@ public sealed class MatchRules : ScriptableObject
     [Min(1)] public int combatPhaseSeconds = 120;
     [Min(0)] public int leverOpenAtRemainingSeconds = 90;
     [Min(1)] public int stealWindowSeconds = 30;
-    [Min(1)] public int roundsToWin = 7;
+    [Min(1)] public int roundsToWin = 6;
 
     [Header("Stamina charges")]
     [Range(1, 5)] public int maxCharges = 5;
@@ -28,8 +28,8 @@ public sealed class MatchRules : ScriptableObject
     [Min(0)] public float grappleSeconds = 4f;
     [Min(0)] public float grappleRechargePerSecond = 0.75f;
     [Min(0)] public float stimDurationSeconds = 3f;
-    [Min(0)] public float stimCooldownSeconds = 12f;
-    [Min(1)] public float stimSpeedMultiplier = 1.6f;
+    [Min(0)] public float stimCooldownSeconds = 20f;
+    [Min(1)] public float stimSpeedMultiplier = 1.2f;
     [Min(0)] public float rocketBlastRadius = 5f;
     [Min(0)] public float rocketJumpImpulse = 16f;
 

@@ -79,7 +79,7 @@ public sealed class DartProjectile : NetworkBehaviour
                 if (killed)
                 {
                     LocalBuyMenu economy = shooterClient.PlayerObject.GetComponent<LocalBuyMenu>();
-                    if (economy != null) economy.AwardKill();
+                    if (economy != null) economy.AwardKill(400);
                 }
             }
         }

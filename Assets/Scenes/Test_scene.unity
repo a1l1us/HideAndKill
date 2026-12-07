@@ -389,8 +389,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 2138e026430277a4aa7a6cf9af57aeac, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::RigidPlayerController
-  moveSpeed: 3
-  sprintSpeed: 5
+  moveSpeed: 5
   groundedLinearDamp: 5.5
   airLinearDamp: 2
   jumpForce: 5

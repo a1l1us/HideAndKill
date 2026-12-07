@@ -220,8 +220,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 35b8cc70e728cb14bb26a4417cc95d7f, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::FirstPersonController
-  walkSpeed: 5
-  sprintMultiplier: 3
+  walkSpeed: 7
   jumpForce: 8
   gravityMultiplier: 2
   mouseSensitivity: 0.1
@@ -319,8 +318,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::RigidPlayerController
   ShowTopMostFoldoutHeaderGroup: 1
-  moveSpeed: 7
-  sprintSpeed: 10
+  moveSpeed: 9
   groundAcceleration: 10
   groundFriction: 8
   maxHorizontalSpeed: 25
@@ -621,7 +619,6 @@ MonoBehaviour:
   movement: Movement
   rotation: Rotation
   jump: Jump
-  sprint: Sprint
   crouch: Crouch
   shoot: Shoot
   reload: Reload

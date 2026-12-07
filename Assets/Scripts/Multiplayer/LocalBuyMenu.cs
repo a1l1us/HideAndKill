@@ -34,10 +34,9 @@ public sealed class LocalBuyMenu : NetworkBehaviour
 
     public override void OnNetworkSpawn()
     {
-        localOwner = IsOwner;
+        RefreshLocalOwnership();
         if (IsServer) cash.Value = MatchDirector.Instance != null && MatchDirector.Instance.Round == 1 ? 800 : 2500;
-        if (!localOwner) return;
-        MakeUi(); MakeInventoryUi(); Refresh();
+        EnsureLocalUi();
     }
 
     private void Start()
@@ -48,6 +47,14 @@ public sealed class LocalBuyMenu : NetworkBehaviour
 
     private void Update()
     {
+        // Listen-server player ownership can be assigned a frame after the
+        // NetworkBehaviour spawn callback. Re-evaluate ownership so the host
+        // gets the same local HUD/menu bootstrap as a remote client.
+        if (IsSpawned)
+        {
+            RefreshLocalOwnership();
+            EnsureLocalUi();
+        }
         if (!localOwner) return;
         Keyboard keyboard = Keyboard.current;
         if (keyboard == null) return;
@@ -64,6 +71,20 @@ public sealed class LocalBuyMenu : NetworkBehaviour
         }
         if (menuOpen && keyboard.escapeKey.wasPressedThisFrame) SetMenuOpen(false);
         if (!buyPhase) { if (menuOpen) SetMenuOpen(false); Refresh(); return; }
+        Refresh();
+    }
+
+    private void RefreshLocalOwnership()
+    {
+        NetworkManager manager = NetworkManager.Singleton;
+        localOwner = IsOwner || (manager != null && manager.IsClient && OwnerClientId == manager.LocalClientId);
+    }
+
+    private void EnsureLocalUi()
+    {
+        if (!localOwner) return;
+        MakeUi();
+        MakeInventoryUi();
         Refresh();
     }
 
@@ -85,7 +106,18 @@ public sealed class LocalBuyMenu : NetworkBehaviour
 
     // Rewards are server-only entry points for round and kill systems.
     public void AwardRoundResult(bool won) { if (IsServer) cash.Value += won ? 3000 : 1900; }
-    public void AwardKill() { if (IsServer) cash.Value += 200; }
+    /// <summary>Applies a server-confirmed kill reward. The no-argument form preserves legacy power kill rewards.</summary>
+    public void AwardKill() => AwardKill(200);
+    public void AwardKill(int amount)
+    {
+        if (IsServer && amount > 0) cash.Value += amount;
+    }
+
+    /// <summary>Applies the penalty for a server-confirmed friendly-fire kill.</summary>
+    public void ApplyTeamKillPenaltyServer(int amount = 100)
+    {
+        if (IsServer && amount > 0) cash.Value = Mathf.Max(0, cash.Value - amount);
+    }
     /// <summary>Consumes the one-hit armor on the server. Returns true when this shot was absorbed.</summary>
     public bool AbsorbShotServer()
     {
@@ -94,6 +126,20 @@ public sealed class LocalBuyMenu : NetworkBehaviour
         return true;
     }
     public void ResetArmorServer() { if (IsServer) armor.Value = 0; }
+
+    public bool TryConsumeFlashbangServer()
+    {
+        if (!IsServer || flashbangs.Value <= 0) return false;
+        flashbangs.Value--;
+        return true;
+    }
+
+    public bool TryConsumeGrenadeServer()
+    {
+        if (!IsServer || grenades.Value <= 0) return false;
+        grenades.Value--;
+        return true;
+    }
 
     private static int Price(int item) => item switch { 3 => 200, 4 => 300, 5 => 600, _ => 0 };
     private void MakeUi()
