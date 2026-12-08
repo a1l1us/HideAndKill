@@ -104,7 +104,7 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: a79441f348de89743a2939f4d699eac1, type: 3}
-  m_Name:
+  m_Name: 
   m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.UniversalAdditionalCameraData
   m_RenderShadows: 1
   m_RequiresDepthTextureOption: 2
@@ -390,12 +390,12 @@ MonoBehaviour:
   NetworkTransformExpanded: 0
   AutoOwnerAuthorityTickOffset: 1
   PositionInterpolationType: 0
-  RotationInterpolationType: 0
+  RotationInterpolationType: 1
   ScaleInterpolationType: 0
   PositionLerpSmoothing: 1
   PositionMaxInterpolationTime: 0.1
-  RotationLerpSmoothing: 1
-  RotationMaxInterpolationTime: 0.1
+  RotationLerpSmoothing: 0
+  RotationMaxInterpolationTime: 0.02
   ScaleLerpSmoothing: 1
   ScaleMaxInterpolationTime: 0.1
   AuthorityMode: 1
@@ -418,7 +418,7 @@ MonoBehaviour:
   UseHalfFloatPrecision: 0
   InLocalSpace: 0
   SwitchTransformSpaceWhenParented: 0
-  Interpolate: 0
+  Interpolate: 1
   SlerpPosition: 0
 --- !u!114 &7100000000000000002
 MonoBehaviour:
@@ -471,6 +471,7 @@ MonoBehaviour:
   grapplePullAcceleration: 55
   grappleMaxPullSpeed: 25
   grappleDrainSeconds: 4
+  grappleStopRadius: 1.25
 --- !u!114 &2104049748486065704
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -484,6 +485,33 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::LocalBuyMenu
   ShowTopMostFoldoutHeaderGroup: 1
+--- !u!114 &7000000000000000201
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2117913755058881251}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6219b749455c4a9cb2dba5c5a53d07bf, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerMeleeCombat
+  ShowTopMostFoldoutHeaderGroup: 1
+  meleeWidth: 1.25
+  meleeLength: 2.5
+  meleeHeight: 1.7
+  meleeSweepSeconds: 0.24
+  meleeSweepAngle: 85
+  wiperWidth: 0.16
+  wiperThickness: 0.08
+  meleeCooldownSeconds: 0.75
+  meleeSlowMultiplier: 0.4
+  meleeSlowDeceleration: 28
+  parryRadius: 1.1
+  parryHeight: 2
+  parryDurationSeconds: 0.3
+  stunDurationSeconds: 1
 --- !u!1 &2313764038416704169
 GameObject:
   m_ObjectHideFlags: 0
@@ -704,29 +732,3 @@ Transform:
   m_CorrespondingSourceObject: {fileID: -8679921383154817045, guid: f347d351d4662334ba40dc185767c660, type: 3}
   m_PrefabInstance: {fileID: 1226856615258392449}
   m_PrefabAsset: {fileID: 0}
---- !u!114 &7000000000000000201
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 2117913755058881251}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 6219b749455c4a9cb2dba5c5a53d07bf, type: 3}
-  m_Name:
-  m_EditorClassIdentifier: Assembly-CSharp::PlayerMeleeCombat
-  meleeWidth: 1.25
-  meleeLength: 2.1
-  meleeHeight: 1.7
-  meleeSweepSeconds: 0.24
-  meleeSweepAngle: 85
-  wiperWidth: 0.16
-  wiperThickness: 0.08
-  meleeCooldownSeconds: 0.75
-  meleeSlowMultiplier: 0.4
-  meleeSlowDeceleration: 28
-  parryRadius: 1.1
-  parryHeight: 2
-  parryDurationSeconds: 0.3
-  stunDurationSeconds: 1

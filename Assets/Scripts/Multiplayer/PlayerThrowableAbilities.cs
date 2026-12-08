@@ -60,7 +60,7 @@ public sealed class PlayerThrowableAbilities : NetworkBehaviour
     private bool CanThrow(Vector3 requestedOrigin, Vector3 direction)
     {
         if (!IsServer || combat == null || combat.Health <= 0 || direction.sqrMagnitude < 0.001f) return false;
-        if (MatchDirector.Instance != null && MatchDirector.Instance.Phase != MatchPhase.Combat) return false;
+        if (MatchDirector.Instance != null && !MatchDirector.Instance.CanUseAbilities) return false;
         // Bound the owner-provided camera origin to prevent arbitrary remote spawns.
         return (requestedOrigin - transform.position).sqrMagnitude <= 9f;
     }

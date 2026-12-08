@@ -10,8 +10,11 @@ public sealed class MatchRules : ScriptableObject
     [Header("Round flow (seconds)")]
     [Min(1)] public int buyPhaseSeconds = 30;
     [Min(1)] public int combatPhaseSeconds = 120;
-    [Min(0)] public int leverOpenAtRemainingSeconds = 90;
+    [Min(0)] public int leverOpenAtRemainingSeconds = 30;
     [Min(1)] public int stealWindowSeconds = 30;
+    [Min(0)] public int roundDrawReward = 1900;
+    [Min(0)] public int firstRoundLossBonus = 300;
+    [Min(0)] public int secondRoundLossBonus = 600;
     [Min(1)] public int roundsToWin = 6;
     [Min(0)] public float roundIntermissionSeconds = 3f;
 

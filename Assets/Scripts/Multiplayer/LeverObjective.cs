@@ -1,6 +1,7 @@
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.Serialization;
 using UnityEngine.UI;
 
 /// <summary>A small networked lever objective. Put three indexed instances in each map.</summary>
@@ -10,11 +11,12 @@ public sealed class LeverObjective : NetworkBehaviour
     private const float StealHoldSeconds = 5f;
     private const float DefuseHeartbeatSeconds = 0.15f;
     private const float DefuseHeartbeatTimeout = 0.75f;
-    [Range(0, 2)] public int LeverIndex;
+    [FormerlySerializedAs("LeverIndex"), SerializeField, Range(0, 2)] private int serializedLeverIndex;
     [SerializeField, Min(0.5f)] private float interactionRange = 3f;
 
     private readonly NetworkVariable<bool> isOpen = new(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
     private readonly NetworkVariable<int> flickedTeam = new(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private readonly NetworkVariable<int> leverIndex = new(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
     private readonly NetworkVariable<bool> stealTarget = new(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
     private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
@@ -41,6 +43,7 @@ public sealed class LeverObjective : NetworkBehaviour
     public bool IsOpen => isOpen.Value;
     public bool IsFlicked => flickedTeam.Value != 0;
     public int FlickedTeam => flickedTeam.Value;
+    public int LeverIndex => leverIndex.Value;
     public bool IsStealTarget => stealTarget.Value;
 
     private void Awake()
@@ -52,6 +55,7 @@ public sealed class LeverObjective : NetworkBehaviour
 
     public override void OnNetworkSpawn()
     {
+        if (IsServer) leverIndex.Value = Mathf.Clamp(serializedLeverIndex, 0, 2);
         isOpen.OnValueChanged += OnPresentationChanged;
         flickedTeam.OnValueChanged += OnFlickedTeamChanged;
         stealTarget.OnValueChanged += OnPresentationChanged;
@@ -302,7 +306,7 @@ public sealed class LeverObjective : NetworkBehaviour
         PlayerTeamVisual team = client.PlayerObject.GetComponent<PlayerTeamVisual>();
         if (director == null || team == null) return;
 
-        if (director.Phase == MatchPhase.Combat)
+        if (director.Phase == MatchPhase.Tiebreaker)
         {
             if (director.SecondsLeft <= 0f) return;
             flickedTeam.Value = team.TeamId;
@@ -326,6 +330,12 @@ public sealed class LeverObjective : NetworkBehaviour
         isOpen.Value = false;
         flickedTeam.Value = 0;
         stealTarget.Value = false;
+    }
+
+    public void ConfigureIndex(int index)
+    {
+        serializedLeverIndex = Mathf.Clamp(index, 0, 2);
+        if (IsSpawned && IsServer) leverIndex.Value = serializedLeverIndex;
     }
 
     public void RefreshPresentation()

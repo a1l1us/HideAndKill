@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
-public enum MatchPhase : byte { WaitingForPlayers, Buy, Combat, WinState, MatchOver, RoundIntermission }
+public enum MatchPhase : byte { WaitingForPlayers, Buy, Combat, WinState, MatchOver, RoundIntermission, Tiebreaker }
 
 /// <summary>Server owns the round clock and score; clients only render replicated state.</summary>
 [RequireComponent(typeof(NetworkObject))]
@@ -33,10 +33,13 @@ public sealed class MatchDirector : NetworkBehaviour
     public int WinningTeam => winningTeam.Value;
     public int StealLeverIndex => stealLever.Value;
     public float SecondsLeft => IsSpawned ? Mathf.Max(0, (float)(deadline.Value - NetworkManager.ServerTime.Time)) : 0;
-    public bool CanAct => Phase == MatchPhase.Combat || Phase == MatchPhase.WinState;
+    public bool CanAct => Phase == MatchPhase.Combat || Phase == MatchPhase.Tiebreaker || Phase == MatchPhase.WinState;
+    public bool CanUseAbilities => CanAct;
     private float BuyDuration => rules != null ? rules.buyPhaseSeconds : 30;
     private float CombatDuration => rules != null ? rules.combatPhaseSeconds : 120;
     private float RoundIntermissionDuration => rules != null ? rules.roundIntermissionSeconds : 3f;
+    private int teamOneLossStreak;
+    private int teamTwoLossStreak;
 
     public int AssignPlayerNumberServer()
     {
@@ -47,14 +50,14 @@ public sealed class MatchDirector : NetworkBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void InstallBootstrap()
     {
-        // MainMenuBootstrap creates a persistent NetworkManager. Map1 also had a
+        // MainMenuBootstrap creates a persistent NetworkManager. Map_v1 does not
         // scene-local manager, which can steal the Singleton/ownership and leave
         // the host without the replicated director HUD. Keep the active session.
         NetworkManager activeManager = NetworkManager.Singleton;
         foreach (NetworkManager candidate in Object.FindObjectsByType<NetworkManager>(FindObjectsSortMode.None))
             if (activeManager != null && candidate != activeManager) Object.Destroy(candidate.gameObject);
         UIManager legacyMenu = Object.FindFirstObjectByType<UIManager>();
-        if (legacyMenu != null && SceneManager.GetActiveScene().name == "Map1") Object.Destroy(legacyMenu.gameObject);
+        if (legacyMenu != null && SceneManager.GetActiveScene().name == "Map_v1") Object.Destroy(legacyMenu.gameObject);
         if (Object.FindFirstObjectByType<MatchDirectorBootstrap>() == null)
             new GameObject("Match Director Bootstrap").AddComponent<MatchDirectorBootstrap>();
     }
@@ -87,15 +90,16 @@ public sealed class MatchDirector : NetworkBehaviour
             phase.Value = MatchPhase.Buy;
             deadline.Value = NetworkManager.ServerTime.Time + BuyDuration;
         }
-        if (IsServer && LeverCanOpen)
-            foreach (LeverObjective lever in FindObjectsByType<LeverObjective>(FindObjectsSortMode.None)) lever.ServerSetOpen(true);
-        if (IsServer && phase.Value == MatchPhase.Combat) CheckTeamElimination();
+        if (IsServer && ShouldEnterTiebreaker)
+            EnterTiebreaker();
+        if (IsServer && (phase.Value == MatchPhase.Combat || phase.Value == MatchPhase.Tiebreaker)) CheckTeamElimination();
         if (IsServer && NetworkManager.ServerTime.Time >= deadline.Value)
         {
             switch (phase.Value)
             {
                 case MatchPhase.Buy: EnterCombat(); break;
                 case MatchPhase.Combat: FinishRound(0); break;
+                case MatchPhase.Tiebreaker: FinishRound(0); break;
                 case MatchPhase.WinState: FinishRound(winningTeam.Value); break;
                 case MatchPhase.RoundIntermission: BeginBuyPhase(); break;
                 case MatchPhase.MatchOver: EndNetworkSession(); break;
@@ -141,11 +145,19 @@ public sealed class MatchDirector : NetworkBehaviour
         else if (teamOneAlive == 0) FinishRound(PlayerTeamVisual.TeamTwo);
         else if (teamTwoAlive == 0) FinishRound(PlayerTeamVisual.TeamOne);
     }
-    public bool LeverCanOpen => IsServer && phase.Value == MatchPhase.Combat &&
-        NetworkManager.ServerTime.Time >= deadline.Value - (rules != null ? rules.leverOpenAtRemainingSeconds : 90);
+    private bool ShouldEnterTiebreaker => phase.Value == MatchPhase.Combat &&
+        NetworkManager.ServerTime.Time >= deadline.Value - (rules != null ? rules.leverOpenAtRemainingSeconds : 30);
+
+    private void EnterTiebreaker()
+    {
+        if (!IsServer || phase.Value != MatchPhase.Combat) return;
+        phase.Value = MatchPhase.Tiebreaker;
+        foreach (LeverObjective lever in FindObjectsByType<LeverObjective>(FindObjectsSortMode.None))
+            lever.ServerSetOpen(true);
+    }
     public void ServerStartWinState(int team, int initialLeverIndex)
     {
-        if (!IsServer || phase.Value != MatchPhase.Combat || (team != 1 && team != 2)) return;
+        if (!IsServer || phase.Value != MatchPhase.Tiebreaker || (team != 1 && team != 2)) return;
         winningTeam.Value = team; phase.Value = MatchPhase.WinState;
         deadline.Value = NetworkManager.ServerTime.Time + (rules != null ? rules.stealWindowSeconds : 30);
         LeverObjective[] levers = FindObjectsByType<LeverObjective>(FindObjectsSortMode.None);
@@ -165,6 +177,8 @@ public sealed class MatchDirector : NetworkBehaviour
     }
     private void FinishRound(int winner)
     {
+        if (!IsServer || phase.Value == MatchPhase.MatchOver || phase.Value == MatchPhase.RoundIntermission) return;
+        AwardRoundPayouts(winner);
         if (winner == 1) teamOneWins.Value++;
         if (winner == 2) teamTwoWins.Value++;
         winningTeam.Value = winner;
@@ -183,6 +197,51 @@ public sealed class MatchDirector : NetworkBehaviour
         foreach (PlayerCombat player in FindObjectsByType<PlayerCombat>(FindObjectsSortMode.None)) player.ResetForRoundServer();
         foreach (LeverObjective lever in FindObjectsByType<LeverObjective>(FindObjectsSortMode.None)) lever.ServerReset();
         foreach (CoinPickup coin in FindObjectsByType<CoinPickup>(FindObjectsSortMode.None)) coin.ServerDespawn();
+    }
+
+    private void AwardRoundPayouts(int winner)
+    {
+        if (winner == PlayerTeamVisual.TeamOne)
+        {
+            teamOneLossStreak = Mathf.Max(0, teamOneLossStreak - 1);
+            teamTwoLossStreak = Mathf.Min(2, teamTwoLossStreak + 1);
+        }
+        else if (winner == PlayerTeamVisual.TeamTwo)
+        {
+            teamTwoLossStreak = Mathf.Max(0, teamTwoLossStreak - 1);
+            teamOneLossStreak = Mathf.Min(2, teamOneLossStreak + 1);
+        }
+
+        int winReward = rules != null ? rules.roundWinReward : 3000;
+        int lossReward = rules != null ? rules.roundLossReward : 1900;
+        int drawReward = rules != null ? rules.roundDrawReward : 1900;
+        int firstLossBonus = rules != null ? rules.firstRoundLossBonus : 300;
+        int secondLossBonus = rules != null ? rules.secondRoundLossBonus : 600;
+
+        foreach (PlayerCombat player in FindObjectsByType<PlayerCombat>(FindObjectsSortMode.None))
+        {
+            PlayerTeamVisual team = player.GetComponent<PlayerTeamVisual>();
+            LocalBuyMenu economy = player.GetComponent<LocalBuyMenu>();
+            if (team == null || economy == null || (team.TeamId != PlayerTeamVisual.TeamOne && team.TeamId != PlayerTeamVisual.TeamTwo)) continue;
+
+            int payout;
+            if (winner == 0)
+            {
+                payout = drawReward;
+            }
+            else if (team.TeamId == winner)
+            {
+                payout = winReward;
+            }
+            else
+            {
+                int streak = team.TeamId == PlayerTeamVisual.TeamOne ? teamOneLossStreak : teamTwoLossStreak;
+                int lossBonus = streak >= 2 ? secondLossBonus : streak == 1 ? firstLossBonus : 0;
+                payout = lossReward + lossBonus;
+            }
+
+            economy.AwardCashServer(payout);
+        }
     }
     private void OnStateChanged(MatchPhase oldValue, MatchPhase newValue)=>RefreshHud();
     private void OnDeadlineChanged(double oldValue,double newValue)=>RefreshHud();
@@ -210,7 +269,7 @@ public sealed class MatchDirector : NetworkBehaviour
         if (leverStatus != null)
         {
             LeverObjective[] levers = FindObjectsByType<LeverObjective>(FindObjectsSortMode.None);
-            bool showLevers = (phase.Value == MatchPhase.Combat || phase.Value == MatchPhase.WinState) && System.Array.Exists(levers, lever => lever.IsOpen);
+            bool showLevers = (phase.Value == MatchPhase.Tiebreaker || phase.Value == MatchPhase.WinState) && System.Array.Exists(levers, lever => lever.IsOpen);
             leverStatus.enabled = showLevers;
             if (showLevers)
             {
@@ -270,9 +329,9 @@ internal sealed class MatchDirectorBootstrap : MonoBehaviour
             return;
         }
         NetworkManager manager = NetworkManager.Singleton;
-        // Remove the old manager embedded in Map1 after the persistent menu-created
+        // Remove any old scene manager after the persistent menu-created
         // session manager has initialized. This runs after scene Awake ordering.
-        if (manager != null && SceneManager.GetActiveScene().name == "Map1")
+        if (manager != null && SceneManager.GetActiveScene().name == "Map_v1")
         {
             foreach (NetworkManager candidate in Object.FindObjectsByType<NetworkManager>(FindObjectsSortMode.None))
                 if (candidate != manager) Object.Destroy(candidate.gameObject);
@@ -282,7 +341,7 @@ internal sealed class MatchDirectorBootstrap : MonoBehaviour
         if (manager == null || !manager.IsListening || !manager.IsServer) return;
 
         MatchDirector director = Object.FindAnyObjectByType<MatchDirector>();
-        if (director == null) return; // The network scene transition may still be loading Map1.
+        if (director == null) return; // The network scene transition may still be loading Map_v1.
         NetworkObject networkObject = director.GetComponent<NetworkObject>();
         if (networkObject == null)
         {

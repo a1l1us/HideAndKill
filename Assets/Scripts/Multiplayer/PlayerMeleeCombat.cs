@@ -58,7 +58,7 @@ public sealed class PlayerMeleeCombat : NetworkBehaviour
     {
         if (!IsSpawned || !IsOwner) return;
         MatchDirector director = MatchDirector.Instance;
-        if (director == null || director.Phase != MatchPhase.Combat || IsStunned || IsParrying) return;
+        if (director == null || !director.CanUseAbilities || IsStunned || IsParrying) return;
         predictedParryEndsAt = Time.unscaledTime + parryDurationSeconds;
         ParryServerRpc();
     }
@@ -130,7 +130,7 @@ public sealed class PlayerMeleeCombat : NetworkBehaviour
     {
         MatchDirector director = MatchDirector.Instance;
         PlayerCombat combat = GetComponent<PlayerCombat>();
-        if (!IsServer || director == null || director.Phase != MatchPhase.Combat || combat == null || combat.Health <= 0 ||
+        if (!IsServer || director == null || !director.CanUseAbilities || combat == null || combat.Health <= 0 ||
             IsStunned || parryExpiresAt.Value > ServerNow || meleeActive.Value || ServerNow < nextMeleeAt) return;
 
         meleeForward.Value = FlattenDirection(requestedForward, transform.forward);
@@ -145,7 +145,7 @@ public sealed class PlayerMeleeCombat : NetworkBehaviour
     {
         MatchDirector director = MatchDirector.Instance;
         PlayerCombat combat = GetComponent<PlayerCombat>();
-        if (!IsServer || director == null || director.Phase != MatchPhase.Combat || combat == null || combat.Health <= 0 || IsStunned || parryExpiresAt.Value > ServerNow) return;
+        if (!IsServer || director == null || !director.CanUseAbilities || combat == null || combat.Health <= 0 || IsStunned || parryExpiresAt.Value > ServerNow) return;
         parryExpiresAt.Value = ServerNow + parryDurationSeconds;
     }
 

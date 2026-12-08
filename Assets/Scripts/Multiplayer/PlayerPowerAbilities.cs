@@ -250,7 +250,7 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
     private void GrappleServerRpc(Vector3 requestedOrigin, Vector3 direction, ServerRpcParams rpc = default)
     {
         if (rpc.Receive.SenderClientId != OwnerClientId || IsStunned || !HasSelectedPower("Grapple") || GetHealth() <= 0 ||
-            MatchDirector.Instance == null || MatchDirector.Instance.Phase != MatchPhase.Combat ||
+            MatchDirector.Instance == null || !MatchDirector.Instance.CanUseAbilities ||
             grappleActive.Value || grappleFlyingServer || serverGrappleCharge <= 0.001f) return;
 
         Vector3 expectedOrigin = playerCamera != null ? playerCamera.transform.position : transform.position + Vector3.up * 1.2f;
@@ -322,7 +322,7 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
     private void StimServerRpc(ServerRpcParams rpc = default)
     {
         if (rpc.Receive.SenderClientId != OwnerClientId || IsStunned || stimActive.Value || !HasSelectedPower("Stim") ||
-            MatchDirector.Instance == null || MatchDirector.Instance.Phase != MatchPhase.Combat) return;
+            MatchDirector.Instance == null || !MatchDirector.Instance.CanUseAbilities) return;
         float now = ServerNow;
         if (now < stimReadyAt.Value || GetHealth() <= 0) return;
         stimActive.Value = true;
@@ -333,7 +333,7 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
     private void RocketServerRpc(Vector3 requestedAim, ServerRpcParams rpc = default)
     {
         if (rpc.Receive.SenderClientId != OwnerClientId || IsStunned || !rocketAvailable.Value || !HasSelectedPower("Rocket") || GetHealth() <= 0 ||
-            MatchDirector.Instance == null || MatchDirector.Instance.Phase != MatchPhase.Combat) return;
+            MatchDirector.Instance == null || !MatchDirector.Instance.CanUseAbilities) return;
         Vector3 aim = requestedAim.sqrMagnitude > 0.001f ? requestedAim.normalized : transform.forward;
         Vector3 origin = playerCamera != null ? playerCamera.transform.position + aim * 0.55f : transform.position + Vector3.up * 1.2f + aim * 0.55f;
         const float maxRocketRange = 60f;

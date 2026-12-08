@@ -129,7 +129,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     [ServerRpc(RequireOwnership = true)]
     private void FireServerRpc(Vector3 aimDirection)
     {
-        if (MatchDirector.Instance != null && MatchDirector.Instance.Phase != MatchPhase.Combat) return;
+        if (MatchDirector.Instance != null && !MatchDirector.Instance.CanAct) return;
         PlayerMeleeCombat melee = GetComponent<PlayerMeleeCombat>();
         if (melee != null && melee.IsStunned) return;
         if (health.Value <= 0 || magazineAmmo.Value <= 0 || Time.time < nextFireTime) return;

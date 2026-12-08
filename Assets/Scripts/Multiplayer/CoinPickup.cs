@@ -11,8 +11,14 @@ public sealed class CoinPickup : NetworkBehaviour
 
     private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
     private static readonly int ColorId = Shader.PropertyToID("_Color");
+    private static readonly int MetallicId = Shader.PropertyToID("_Metallic");
+    private static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
+    private static readonly int GlossinessId = Shader.PropertyToID("_Glossiness");
+    private static readonly Color RewardColor = new(0.08f, 0.95f, 0.24f, 1f);
+    private static readonly Color DenyColor = new(0.78f, 0.84f, 0.92f, 1f);
     private Renderer coinRenderer;
     private MaterialPropertyBlock propertyBlock;
+    private int lastLocalTeamId = int.MinValue;
 
     public int DroppedForTeam => droppedForTeam.Value;
 
@@ -22,7 +28,7 @@ public sealed class CoinPickup : NetworkBehaviour
         propertyBlock = new MaterialPropertyBlock();
         SphereCollider sphere = GetComponent<SphereCollider>();
         sphere.isTrigger = true;
-        ApplyCoinColor();
+        RefreshViewerColor();
     }
 
     public void ConfigureServer(int teamId)
@@ -40,7 +46,22 @@ public sealed class CoinPickup : NetworkBehaviour
             body.isKinematic = true;
             body.useGravity = false;
         }
-        if (droppedForTeam.Value != 0) ApplyCoinColor();
+        droppedForTeam.OnValueChanged += OnDroppedForTeamChanged;
+        RefreshViewerColor();
+    }
+
+    public override void OnNetworkDespawn()
+    {
+        droppedForTeam.OnValueChanged -= OnDroppedForTeamChanged;
+    }
+
+    private void Update()
+    {
+        if (!IsClient) return;
+        int localTeam = GetLocalTeamId();
+        if (localTeam == lastLocalTeamId) return;
+        lastLocalTeamId = localTeam;
+        RefreshViewerColor();
     }
 
     private void OnTriggerEnter(Collider other)
@@ -68,19 +89,32 @@ public sealed class CoinPickup : NetworkBehaviour
         else Destroy(gameObject);
     }
 
-    private void ApplyCoinColor()
+    private void OnDroppedForTeamChanged(int previousTeam, int newTeam)
+    {
+        RefreshViewerColor();
+    }
+
+    private void RefreshViewerColor()
     {
         if (coinRenderer == null) coinRenderer = GetComponentInChildren<Renderer>(true);
         if (coinRenderer == null) return;
         if (propertyBlock == null) propertyBlock = new MaterialPropertyBlock();
-        Color color = droppedForTeam.Value == PlayerTeamVisual.TeamOne
-            ? new Color(0.34f, 0.68f, 1f, 1f)
-            : droppedForTeam.Value == PlayerTeamVisual.TeamTwo
-                ? new Color(1f, 0.38f, 0.22f, 1f)
-                : new Color(1f, 0.78f, 0.18f, 1f);
+        int localTeam = GetLocalTeamId();
+        bool paysLocalTeam = localTeam != 0 && droppedForTeam.Value != 0 && localTeam != droppedForTeam.Value;
+        Color color = paysLocalTeam ? RewardColor : DenyColor;
         coinRenderer.GetPropertyBlock(propertyBlock);
         propertyBlock.SetColor(BaseColorId, color);
         propertyBlock.SetColor(ColorId, color);
+        propertyBlock.SetFloat(MetallicId, 1f);
+        propertyBlock.SetFloat(SmoothnessId, 0.96f);
+        propertyBlock.SetFloat(GlossinessId, 0.96f);
         coinRenderer.SetPropertyBlock(propertyBlock);
+    }
+
+    private static int GetLocalTeamId()
+    {
+        Camera camera = Camera.main;
+        PlayerTeamVisual localPlayer = camera != null ? camera.GetComponentInParent<PlayerTeamVisual>() : null;
+        return localPlayer != null ? localPlayer.TeamId : 0;
     }
 }

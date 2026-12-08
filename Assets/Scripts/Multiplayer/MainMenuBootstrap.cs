@@ -11,7 +11,7 @@ using UnityEngine.UI;
 public sealed class MainMenuBootstrap : MonoBehaviour
 {
     [SerializeField] private GameObject playerPrefab;
-    [SerializeField] private string gameplaySceneName = "Map1";
+    [SerializeField] private string gameplaySceneName = "Map_v1";
     [SerializeField] private ushort port = 7777;
 
     private NetworkManager networkManager;
@@ -104,6 +104,9 @@ public sealed class MainMenuBootstrap : MonoBehaviour
             GameObject bulletPickupPrefab = Resources.Load<GameObject>("BulletPickup");
             if (bulletPickupPrefab != null) networkManager.AddNetworkPrefab(bulletPickupPrefab);
             else Debug.LogError("Bullet pickup prefab was not found at Assets/Resources/BulletPickup.prefab.");
+            GameObject leverPrefab = Resources.Load<GameObject>("LeverObjective");
+            if (leverPrefab != null) networkManager.AddNetworkPrefab(leverPrefab);
+            else Debug.LogError("Lever prefab was not found at Assets/Resources/LeverObjective.prefab.");
             GameObject flashbangPrefab = Resources.Load<GameObject>("FlashbangProjectile");
             if (flashbangPrefab != null) networkManager.AddNetworkPrefab(flashbangPrefab);
             else Debug.LogError("Flashbang prefab was not found at Assets/Resources/FlashbangProjectile.prefab.");
@@ -113,6 +116,9 @@ public sealed class MainMenuBootstrap : MonoBehaviour
             GameObject coinPrefab = Resources.Load<GameObject>("Coin");
             if (coinPrefab != null) networkManager.AddNetworkPrefab(coinPrefab);
             else Debug.LogError("Coin prefab was not found at Assets/Resources/Coin.prefab.");
+            GameObject worldCoinPrefab = Resources.Load<GameObject>("WorldCoin");
+            if (worldCoinPrefab != null) networkManager.AddNetworkPrefab(worldCoinPrefab);
+            else Debug.LogError("World coin prefab was not found at Assets/Resources/WorldCoin.prefab.");
             networkManager.OnClientConnectedCallback += OnClientConnected;
             networkManager.OnClientDisconnectCallback += OnClientDisconnected;
         }

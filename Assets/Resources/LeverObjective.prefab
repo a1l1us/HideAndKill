@@ -154,5 +154,5 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::LeverObjective
   ShowTopMostFoldoutHeaderGroup: 1
-  LeverIndex: 0
+  serializedLeverIndex: 0
   interactionRange: 3
