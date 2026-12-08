@@ -222,7 +222,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::FirstPersonController
   walkSpeed: 7
   jumpForce: 8
-  gravityMultiplier: 2
+  gravityMultiplier: 3
   mouseSensitivity: 0.1
   upDownLookRange: 80
   characterController: {fileID: 3742077317482446394}
@@ -290,7 +290,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.NetworkObject
-  GlobalObjectIdHash: 1571877363
+  GlobalObjectIdHash: 3435021351
   InScenePlacedSourceGlobalObjectIdHash: 0
   m_InScenePlacedDisabledByDefault: 0
   DeferredDespawnTick: 0
@@ -467,6 +467,9 @@ MonoBehaviour:
   rules: {fileID: 0}
   rocketDamage: 100
   rocketImpulse: 16
+  grapplePullAcceleration: 55
+  grappleMaxPullSpeed: 25
+  grappleDrainSeconds: 4
 --- !u!114 &2104049748486065704
 MonoBehaviour:
   m_ObjectHideFlags: 0

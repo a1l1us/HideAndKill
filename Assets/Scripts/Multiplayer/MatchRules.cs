@@ -27,7 +27,7 @@ public sealed class MatchRules : ScriptableObject
     [Min(0)] public float grappleMaxRange = 25f;
     [Min(0)] public float grappleSeconds = 4f;
     [Min(0)] public float grappleRechargePerSecond = 0.75f;
-    [Min(0)] public float stimDurationSeconds = 3f;
+    [Min(0)] public float stimDurationSeconds = 10f;
     [Min(0)] public float stimCooldownSeconds = 20f;
     [Min(1)] public float stimSpeedMultiplier = 1.2f;
     [Min(0)] public float rocketBlastRadius = 5f;

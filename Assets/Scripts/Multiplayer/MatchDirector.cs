@@ -19,6 +19,7 @@ public sealed class MatchDirector : NetworkBehaviour
     private readonly NetworkVariable<int> winningTeam = new(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
     private readonly NetworkVariable<int> stealLever = new(-1, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
     private Text hud;
+    private Text leverStatus;
     private Canvas canvas;
     private Image winPanel;
     private Text winText;
@@ -124,18 +125,25 @@ public sealed class MatchDirector : NetworkBehaviour
     }
     public bool LeverCanOpen => IsServer && phase.Value == MatchPhase.Combat &&
         NetworkManager.ServerTime.Time >= deadline.Value - (rules != null ? rules.leverOpenAtRemainingSeconds : 90);
-    public void ServerStartWinState(int team)
+    public void ServerStartWinState(int team, int initialLeverIndex)
     {
         if (!IsServer || phase.Value != MatchPhase.Combat || (team != 1 && team != 2)) return;
         winningTeam.Value = team; phase.Value = MatchPhase.WinState;
         deadline.Value = NetworkManager.ServerTime.Time + (rules != null ? rules.stealWindowSeconds : 30);
-        stealLever.Value = Random.Range(0, 3);
-        foreach (LeverObjective lever in FindObjectsByType<LeverObjective>(FindObjectsSortMode.None)) lever.ServerSetStealTarget(lever.LeverIndex == stealLever.Value);
+        LeverObjective[] levers = FindObjectsByType<LeverObjective>(FindObjectsSortMode.None);
+        System.Collections.Generic.List<int> stealChoices = new();
+        foreach (LeverObjective lever in levers)
+            if (lever.IsOpen && lever.LeverIndex != initialLeverIndex) stealChoices.Add(lever.LeverIndex);
+        stealLever.Value = stealChoices.Count > 0 ? stealChoices[Random.Range(0, stealChoices.Count)] : -1;
+        foreach (LeverObjective lever in levers) lever.ServerSetStealTarget(lever.LeverIndex == stealLever.Value);
     }
     public void ServerStealWinState(int team, int leverIndex)
     {
         if (!IsServer || phase.Value != MatchPhase.WinState || team == winningTeam.Value || leverIndex != stealLever.Value) return;
-        winningTeam.Value = team; FinishRound(team);
+        winningTeam.Value = team;
+        stealLever.Value = -1;
+        foreach (LeverObjective lever in FindObjectsByType<LeverObjective>(FindObjectsSortMode.None)) lever.ServerSetStealTarget(false);
+        RefreshHud();
     }
     private void FinishRound(int winner)
     {
@@ -166,10 +174,38 @@ public sealed class MatchDirector : NetworkBehaviour
 
         GameObject panelObject=new GameObject("Match Winner Overlay",typeof(RectTransform),typeof(Image));panelObject.transform.SetParent(root.transform,false);RectTransform panelRect=panelObject.GetComponent<RectTransform>();panelRect.anchorMin=Vector2.zero;panelRect.anchorMax=Vector2.one;panelRect.offsetMin=Vector2.zero;panelRect.offsetMax=Vector2.zero;winPanel=panelObject.GetComponent<Image>();winPanel.color=new Color(.015f,.02f,.035f,.92f);winPanel.enabled=false;winPanel.raycastTarget=false;
         GameObject textObject=new GameObject("Match Winner",typeof(RectTransform),typeof(Text));textObject.transform.SetParent(panelObject.transform,false);RectTransform textRect=textObject.GetComponent<RectTransform>();textRect.anchorMin=textRect.anchorMax=new Vector2(.5f,.5f);textRect.sizeDelta=new Vector2(1000,260);winText=textObject.GetComponent<Text>();winText.font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");winText.fontSize=48;winText.alignment=TextAnchor.MiddleCenter;winText.color=Color.white;winText.raycastTarget=false;
+
+        GameObject objectiveObject=new GameObject("Lever Objective Status",typeof(RectTransform),typeof(Text));objectiveObject.transform.SetParent(root.transform,false);RectTransform objectiveRect=objectiveObject.GetComponent<RectTransform>();objectiveRect.anchorMin=new Vector2(.5f,0);objectiveRect.anchorMax=new Vector2(.5f,0);objectiveRect.pivot=new Vector2(.5f,0);objectiveRect.anchoredPosition=new Vector2(0,24);objectiveRect.sizeDelta=new Vector2(1000,138);leverStatus=objectiveObject.GetComponent<Text>();leverStatus.font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");leverStatus.fontSize=18;leverStatus.lineSpacing=1.15f;leverStatus.alignment=TextAnchor.MiddleCenter;leverStatus.color=Color.white;leverStatus.raycastTarget=false;
     }
     private void RefreshHud()
     {
-        if(hud!=null)hud.text=$"{phase.Value} {Mathf.CeilToInt(SecondsLeft)}s | Round {round.Value} | {teamOneWins.Value}-{teamTwoWins.Value}";
+        if(hud!=null)
+        {
+            string state = phase.Value == MatchPhase.WinState ? $" | TEAM {winningTeam.Value} HAS WIN STATE" : string.Empty;
+            hud.text=$"{phase.Value} {Mathf.CeilToInt(SecondsLeft)}s{state} | Round {round.Value} | {teamOneWins.Value}-{teamTwoWins.Value}";
+        }
+        if (leverStatus != null)
+        {
+            LeverObjective[] levers = FindObjectsByType<LeverObjective>(FindObjectsSortMode.None);
+            bool showLevers = (phase.Value == MatchPhase.Combat || phase.Value == MatchPhase.WinState) && System.Array.Exists(levers, lever => lever.IsOpen);
+            leverStatus.enabled = showLevers;
+            if (showLevers)
+            {
+                System.Array.Sort(levers, (a, b) => a.LeverIndex.CompareTo(b.LeverIndex));
+                int localTeam = GetLocalTeamId();
+                System.Text.StringBuilder status = new();
+                status.AppendLine("OBJECTIVES  |  Press E while aiming at a lever");
+                foreach (LeverObjective lever in levers)
+                {
+                    string state = !lever.IsFlicked ? "NOT FLICKED FOR YOUR TEAM" :
+                        lever.FlickedTeam == localTeam ? "FLICKED FOR YOUR TEAM" : $"FLICKED FOR TEAM {lever.FlickedTeam}";
+                    status.Append($"LEVER {lever.LeverIndex + 1}: AVAILABLE  |  {state}");
+                    if (lever.IsStealTarget) status.Append("  |  STEAL TARGET");
+                    status.AppendLine();
+                }
+                leverStatus.text = status.ToString();
+            }
+        }
         if (winPanel != null)
         {
             bool show = phase.Value == MatchPhase.MatchOver;
@@ -177,6 +213,13 @@ public sealed class MatchDirector : NetworkBehaviour
             if (hud != null) hud.enabled = !show;
             if (show && winText != null) winText.text = $"TEAM {winningTeam.Value} WINS!\n\nFinal Score  {teamOneWins.Value}  -  {teamTwoWins.Value}\n\nClosing match...";
         }
+    }
+
+    private static int GetLocalTeamId()
+    {
+        Camera camera = Camera.main;
+        PlayerTeamVisual player = camera != null ? camera.GetComponentInParent<PlayerTeamVisual>() : null;
+        return player != null ? player.TeamId : 0;
     }
 
     private void EndNetworkSession()
@@ -195,7 +238,13 @@ internal sealed class MatchDirectorBootstrap : MonoBehaviour
     private bool spawned;
     private void Update()
     {
-        if (spawned || MatchDirector.Instance != null) return;
+        if (spawned) return;
+        if (MatchDirector.Instance != null)
+        {
+            spawned = true;
+            Destroy(gameObject);
+            return;
+        }
         NetworkManager manager = NetworkManager.Singleton;
         // Remove the old manager embedded in Map1 after the persistent menu-created
         // session manager has initialized. This runs after scene Awake ordering.
@@ -207,10 +256,17 @@ internal sealed class MatchDirectorBootstrap : MonoBehaviour
             if (legacyMenu != null) Object.Destroy(legacyMenu.gameObject);
         }
         if (manager == null || !manager.IsListening || !manager.IsServer) return;
-        GameObject go = new GameObject("Match Director");
-        go.AddComponent<NetworkObject>();
-        MatchDirector director = go.AddComponent<MatchDirector>();
-        go.GetComponent<NetworkObject>().Spawn();
+
+        MatchDirector director = Object.FindAnyObjectByType<MatchDirector>();
+        NetworkObject networkObject = director != null ? director.GetComponent<NetworkObject>() : null;
+        if (networkObject == null)
+        {
+            Debug.LogError("The gameplay scene needs a scene-placed MatchDirector with a NetworkObject.", this);
+            return;
+        }
+        if (!networkObject.IsSpawned) networkObject.Spawn();
+        if (!networkObject.IsSpawned) return;
+
         spawned = true;
         Destroy(gameObject);
     }
