@@ -104,7 +104,7 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: a79441f348de89743a2939f4d699eac1, type: 3}
-  m_Name: 
+  m_Name:
   m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.UniversalAdditionalCameraData
   m_RenderShadows: 1
   m_RequiresDepthTextureOption: 2
@@ -158,6 +158,7 @@ GameObject:
   - component: {fileID: 7100000000000000003}
   - component: {fileID: 4452519354267194261}
   - component: {fileID: 4965787621058346313}
+  - component: {fileID: 7000000000000000202}
   m_Layer: 0
   m_Name: Player
   m_TagString: Player
@@ -322,7 +323,7 @@ MonoBehaviour:
   groundAcceleration: 10
   groundFriction: 8
   maxHorizontalSpeed: 25
-  gravityMultiplier: 1
+  gravityMultiplier: 1.5
   maxFallSpeed: 50
   jumpForce: 6
   maxJumpCounter: 1
@@ -417,7 +418,7 @@ MonoBehaviour:
   UseHalfFloatPrecision: 0
   InLocalSpace: 0
   SwitchTransformSpaceWhenParented: 0
-  Interpolate: 1
+  Interpolate: 0
   SlerpPosition: 0
 --- !u!114 &7100000000000000002
 MonoBehaviour:
@@ -700,3 +701,29 @@ Transform:
   m_CorrespondingSourceObject: {fileID: -8679921383154817045, guid: f347d351d4662334ba40dc185767c660, type: 3}
   m_PrefabInstance: {fileID: 1226856615258392449}
   m_PrefabAsset: {fileID: 0}
+--- !u!114 &7000000000000000202
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2117913755058881251}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6219b749455c4a9cb2dba5c5a53d07bf, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerMeleeCombat
+  meleeWidth: 1.25
+  meleeLength: 2.1
+  meleeHeight: 1.7
+  meleeSweepSeconds: 0.24
+  meleeSweepAngle: 85
+  wiperWidth: 0.16
+  wiperThickness: 0.08
+  meleeCooldownSeconds: 0.75
+  meleeSlowMultiplier: 0.4
+  meleeSlowDeceleration: 28
+  parryRadius: 1.1
+  parryHeight: 2
+  parryDurationSeconds: 0.3
+  stunDurationSeconds: 1

@@ -189,7 +189,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: c21c0fb4d1e64ba8afb6783ef24a95da, type: 3}
   m_Name:
   m_EditorClassIdentifier: Assembly-CSharp::DartProjectile
-  flightSpeed: 24
+  flightSpeed: 50
   slowFallAcceleration: 2.8
   lifetime: 8
   damage: 10

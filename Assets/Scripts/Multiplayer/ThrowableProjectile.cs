@@ -16,8 +16,6 @@ public sealed class ThrowableProjectile : NetworkBehaviour
     [SerializeField, Min(0f)] private float upwardSpeed = 2f;
     [SerializeField, Min(0.1f)] private float grenadeRadius = 4f;
     [SerializeField, Min(0.1f)] private float flashRange = 18f;
-    [SerializeField, Range(0f, 1f)] private float minimumFlashAlpha = 0.18f;
-    [SerializeField, Range(0f, 1f)] private float maximumFlashAlpha = 0.92f;
     [SerializeField, Min(0f)] private float minimumBlindTime = 0.25f;
     [SerializeField, Min(0f)] private float maximumBlindTime = 2.5f;
     [SerializeField, Min(0f)] private float fadeSeconds = 1.25f;
@@ -87,7 +85,7 @@ public sealed class ThrowableProjectile : NetworkBehaviour
         body.isKinematic = true;
 
         if (kind == ThrowableKind.Flashbang)
-            FlashDetonationClientRpc(transform.position, flashRange, minimumFlashAlpha, maximumFlashAlpha, minimumBlindTime, maximumBlindTime, fadeSeconds);
+            FlashDetonationClientRpc(transform.position, flashRange, minimumBlindTime, maximumBlindTime, fadeSeconds);
         else
             KillPlayersInRadius();
 
@@ -117,7 +115,7 @@ public sealed class ThrowableProjectile : NetworkBehaviour
             int victimTeam = victimVisual != null ? victimVisual.TeamId : 0;
             // Team id zero deliberately remains neutral/unknown, preserving
             // grenade damage from an orphaned projectile without inventing a team kill.
-            player.ApplyDamageServer(int.MaxValue, 0);
+            player.ApplyDamageServer(int.MaxValue, 0, throwerClientId);
             if (player.Health > 0 || attackerEconomy == null || attackerTeam == 0 || victimTeam == 0) continue;
 
             if (victimTeam == attackerTeam) attackerEconomy.ApplyTeamKillPenaltyServer(100);
@@ -126,7 +124,7 @@ public sealed class ThrowableProjectile : NetworkBehaviour
     }
 
     [ClientRpc]
-    private void FlashDetonationClientRpc(Vector3 position, float range, float minAlpha, float maxAlpha, float minHold, float maxHold, float fade)
+    private void FlashDetonationClientRpc(Vector3 position, float range, float minHold, float maxHold, float fade)
     {
         NetworkManager manager = NetworkManager.Singleton;
         NetworkObject localPlayer = manager != null && manager.IsClient ? manager.LocalClient.PlayerObject : null;
@@ -142,11 +140,10 @@ public sealed class ThrowableProjectile : NetworkBehaviour
         if (distance > range || !HasLineOfSight(position, toCamera, distance, localPlayer.transform)) return;
 
         float proximity = 1f - Mathf.Clamp01(distance / range);
-        float alpha = Mathf.Lerp(minAlpha, maxAlpha, proximity);
         float hold = Mathf.Lerp(minHold, maxHold, proximity);
         FlashbangScreenEffect effect = localPlayer.GetComponent<FlashbangScreenEffect>();
         if (effect == null) effect = localPlayer.gameObject.AddComponent<FlashbangScreenEffect>();
-        effect.Show(alpha, hold, fade);
+        effect.Show(1f, hold, fade);
     }
 
     private static bool HasLineOfSight(Vector3 origin, Vector3 toCamera, float distance, Transform localPlayer)

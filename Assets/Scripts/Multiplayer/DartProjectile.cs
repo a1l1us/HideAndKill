@@ -6,7 +6,7 @@ using UnityEngine;
 public sealed class DartProjectile : NetworkBehaviour
 {
     [Header("Flight")]
-    [SerializeField, Min(0f)] private float flightSpeed = 24f;
+    [SerializeField, Min(0f)] private float flightSpeed = 50f;
     [SerializeField, Min(0f)] private float slowFallAcceleration = 2.8f;
     [SerializeField, Range(0.1f, 30f)] private float lifetime = 8f;
     [SerializeField, Min(0)] private int damage = 10;
@@ -71,7 +71,7 @@ public sealed class DartProjectile : NetworkBehaviour
         {
             bool armorBroken;
             bool killed;
-            bool validEnemyHit = hitPlayer.ApplyShotServer(shooterTeam, out armorBroken, out killed);
+            bool validEnemyHit = hitPlayer.ApplyShotServer(shooterTeam, shooterClientId, out armorBroken, out killed);
             if (validEnemyHit && (armorBroken || killed) && NetworkManager.Singleton.ConnectedClients.TryGetValue(shooterClientId, out NetworkClient shooterClient) && shooterClient.PlayerObject != null)
             {
                 PlayerCombat shooter = shooterClient.PlayerObject.GetComponent<PlayerCombat>();

@@ -1,5 +1,6 @@
 using Unity.Netcode;
 using UnityEngine;
+using System.Collections.Generic;
 
 /// <summary>Replicates a player's team and colors each player relative to the local viewer.</summary>
 public sealed class PlayerTeamVisual : NetworkBehaviour
@@ -24,6 +25,10 @@ public sealed class PlayerTeamVisual : NetworkBehaviour
     private Quaternion[] authoredArmRotations;
     private Animator modelAnimator;
     private Vector3 previousPosition;
+    private bool spawnPlacementApplied;
+    private int observedSpawnRound = -1;
+    private bool visuallyDead;
+    private readonly Dictionary<Renderer, bool> preDeathRendererVisibility = new();
 
     public int TeamId => teamId.Value;
 
@@ -32,6 +37,28 @@ public sealed class PlayerTeamVisual : NetworkBehaviour
         // Recheck each frame because listen-host ownership can become valid
         // just after NetworkBehaviour.OnNetworkSpawn runs.
         SetFirstPersonWeaponVisible(IsOwner);
+        if (!IsOwner || teamId.Value == 0 ||
+            UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "MainMenu") return;
+
+        int currentRound = MatchDirector.Instance != null ? MatchDirector.Instance.Round : 1;
+        if (currentRound != observedSpawnRound)
+        {
+            observedSpawnRound = currentRound;
+            spawnPlacementApplied = false;
+        }
+        if (spawnPlacementApplied) return;
+
+        if (PlayerSpawnPoint.TryPlacePlayer(transform, teamId.Value, OwnerClientId))
+        {
+            spawnPlacementApplied = true;
+            return;
+        }
+
+        // Keep a safe split spawn when a map has not been fitted with markers yet.
+        Vector3 fallback = transform.position;
+        fallback.x += teamId.Value == TeamOne ? -1.5f : 1.5f;
+        transform.position = fallback;
+        spawnPlacementApplied = true;
     }
 
     private void Awake()
@@ -51,18 +78,34 @@ public sealed class PlayerTeamVisual : NetworkBehaviour
         ApplyTeamColor();
         SetFirstPersonWeaponVisible(IsOwner);
 
-        // Separate the two sides at spawn so they do not begin inside one another.
-        if (IsOwner)
-        {
-            Vector3 spawnPosition = transform.position;
-            spawnPosition.x += (NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer) ? -1.5f : 1.5f;
-            transform.position = spawnPosition;
-        }
+        spawnPlacementApplied = false;
     }
 
     public override void OnNetworkDespawn()
     {
         teamId.OnValueChanged -= OnTeamChanged;
+    }
+
+    public void SetDeadVisual(bool dead)
+    {
+        if (dead)
+        {
+            visuallyDead = true;
+            foreach (Renderer renderer in GetComponentsInChildren<Renderer>(true))
+            {
+                if (renderer == null) continue;
+                if (!preDeathRendererVisibility.ContainsKey(renderer)) preDeathRendererVisibility[renderer] = renderer.enabled;
+                renderer.enabled = false;
+            }
+            return;
+        }
+
+        visuallyDead = false;
+        foreach (KeyValuePair<Renderer, bool> entry in preDeathRendererVisibility)
+            if (entry.Key != null) entry.Key.enabled = entry.Value;
+        preDeathRendererVisibility.Clear();
+        SetFirstPersonWeaponVisible(IsOwner);
+        ApplyTeamColor();
     }
 
     private void OnTeamChanged(int previousValue, int newValue)
@@ -143,6 +186,7 @@ public sealed class PlayerTeamVisual : NetworkBehaviour
         if (IsOwner)
             foreach (Renderer renderer in model.GetComponentsInChildren<Renderer>(true)) renderer.enabled = false;
         playerRenderers = GetComponentsInChildren<Renderer>(true);
+        if (visuallyDead) SetDeadVisual(true);
     }
 
     private void CacheAuthoredArms(GameObject model)
@@ -159,6 +203,7 @@ public sealed class PlayerTeamVisual : NetworkBehaviour
 
     private void SetFirstPersonWeaponVisible(bool visible)
     {
+        visible &= !visuallyDead;
         Transform weapon = transform.Find("Main Camera/Dartgun_mdl");
         if (weapon == null) return;
         foreach (Renderer renderer in weapon.GetComponentsInChildren<Renderer>(true))

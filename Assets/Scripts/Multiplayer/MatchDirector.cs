@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
-public enum MatchPhase : byte { WaitingForPlayers, Buy, Combat, WinState, MatchOver }
+public enum MatchPhase : byte { WaitingForPlayers, Buy, Combat, WinState, MatchOver, RoundIntermission }
 
 /// <summary>Server owns the round clock and score; clients only render replicated state.</summary>
 [RequireComponent(typeof(NetworkObject))]
@@ -24,14 +24,25 @@ public sealed class MatchDirector : NetworkBehaviour
     private Image winPanel;
     private Text winText;
     private bool shutdownRequested;
+    private int nextPlayerNumber = 1;
     public MatchPhase Phase => phase.Value;
     public int Round => round.Value;
+    public int TeamOneWins => teamOneWins.Value;
+    public int TeamTwoWins => teamTwoWins.Value;
+    public bool IsTiebreaker => teamOneWins.Value == 5 && teamTwoWins.Value == 5;
     public int WinningTeam => winningTeam.Value;
     public int StealLeverIndex => stealLever.Value;
     public float SecondsLeft => IsSpawned ? Mathf.Max(0, (float)(deadline.Value - NetworkManager.ServerTime.Time)) : 0;
     public bool CanAct => Phase == MatchPhase.Combat || Phase == MatchPhase.WinState;
     private float BuyDuration => rules != null ? rules.buyPhaseSeconds : 30;
     private float CombatDuration => rules != null ? rules.combatPhaseSeconds : 120;
+    private float RoundIntermissionDuration => rules != null ? rules.roundIntermissionSeconds : 3f;
+
+    public int AssignPlayerNumberServer()
+    {
+        if (!IsServer) return 0;
+        return nextPlayerNumber++;
+    }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void InstallBootstrap()
@@ -86,6 +97,7 @@ public sealed class MatchDirector : NetworkBehaviour
                 case MatchPhase.Buy: EnterCombat(); break;
                 case MatchPhase.Combat: FinishRound(0); break;
                 case MatchPhase.WinState: FinishRound(winningTeam.Value); break;
+                case MatchPhase.RoundIntermission: BeginBuyPhase(); break;
                 case MatchPhase.MatchOver: EndNetworkSession(); break;
             }
         }
@@ -95,6 +107,12 @@ public sealed class MatchDirector : NetworkBehaviour
     {
         phase.Value = MatchPhase.Combat; deadline.Value = NetworkManager.ServerTime.Time + CombatDuration;
         foreach (LeverObjective lever in FindObjectsByType<LeverObjective>(FindObjectsSortMode.None)) lever.ServerSetOpen(false);
+    }
+
+    private void BeginBuyPhase()
+    {
+        phase.Value = MatchPhase.Buy;
+        deadline.Value = NetworkManager.ServerTime.Time + BuyDuration;
     }
 
     private void CheckTeamElimination()
@@ -158,9 +176,13 @@ public sealed class MatchDirector : NetworkBehaviour
             RefreshHud();
             return;
         }
-        round.Value++; phase.Value = MatchPhase.Buy; deadline.Value = NetworkManager.ServerTime.Time + BuyDuration; stealLever.Value = -1;
+        round.Value++;
+        phase.Value = MatchPhase.RoundIntermission;
+        deadline.Value = NetworkManager.ServerTime.Time + RoundIntermissionDuration;
+        stealLever.Value = -1;
         foreach (PlayerCombat player in FindObjectsByType<PlayerCombat>(FindObjectsSortMode.None)) player.ResetForRoundServer();
         foreach (LeverObjective lever in FindObjectsByType<LeverObjective>(FindObjectsSortMode.None)) lever.ServerReset();
+        foreach (CoinPickup coin in FindObjectsByType<CoinPickup>(FindObjectsSortMode.None)) coin.ServerDespawn();
     }
     private void OnStateChanged(MatchPhase oldValue, MatchPhase newValue)=>RefreshHud();
     private void OnDeadlineChanged(double oldValue,double newValue)=>RefreshHud();
@@ -182,7 +204,8 @@ public sealed class MatchDirector : NetworkBehaviour
         if(hud!=null)
         {
             string state = phase.Value == MatchPhase.WinState ? $" | TEAM {winningTeam.Value} HAS WIN STATE" : string.Empty;
-            hud.text=$"{phase.Value} {Mathf.CeilToInt(SecondsLeft)}s{state} | Round {round.Value} | {teamOneWins.Value}-{teamTwoWins.Value}";
+            string tie = IsTiebreaker ? " | TIEBREAKER" : string.Empty;
+            hud.text=$"{phase.Value} {Mathf.CeilToInt(SecondsLeft)}s{state} | Round {round.Value} | {teamOneWins.Value}-{teamTwoWins.Value}{tie}";
         }
         if (leverStatus != null)
         {
@@ -194,7 +217,7 @@ public sealed class MatchDirector : NetworkBehaviour
                 System.Array.Sort(levers, (a, b) => a.LeverIndex.CompareTo(b.LeverIndex));
                 int localTeam = GetLocalTeamId();
                 System.Text.StringBuilder status = new();
-                status.AppendLine("OBJECTIVES  |  Press E while aiming at a lever");
+                status.AppendLine("OBJECTIVES  |  Press E to flick; hold E for 5s to defuse the steal target");
                 foreach (LeverObjective lever in levers)
                 {
                     string state = !lever.IsFlicked ? "NOT FLICKED FOR YOUR TEAM" :
@@ -236,6 +259,7 @@ public sealed class MatchDirector : NetworkBehaviour
 internal sealed class MatchDirectorBootstrap : MonoBehaviour
 {
     private bool spawned;
+    private bool configurationErrorLogged;
     private void Update()
     {
         if (spawned) return;
@@ -258,10 +282,15 @@ internal sealed class MatchDirectorBootstrap : MonoBehaviour
         if (manager == null || !manager.IsListening || !manager.IsServer) return;
 
         MatchDirector director = Object.FindAnyObjectByType<MatchDirector>();
-        NetworkObject networkObject = director != null ? director.GetComponent<NetworkObject>() : null;
+        if (director == null) return; // The network scene transition may still be loading Map1.
+        NetworkObject networkObject = director.GetComponent<NetworkObject>();
         if (networkObject == null)
         {
-            Debug.LogError("The gameplay scene needs a scene-placed MatchDirector with a NetworkObject.", this);
+            if (!configurationErrorLogged)
+            {
+                Debug.LogError("The gameplay scene needs a scene-placed MatchDirector with a NetworkObject.", this);
+                configurationErrorLogged = true;
+            }
             return;
         }
         if (!networkObject.IsSpawned) networkObject.Spawn();

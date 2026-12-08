@@ -110,6 +110,9 @@ public sealed class MainMenuBootstrap : MonoBehaviour
             GameObject grenadePrefab = Resources.Load<GameObject>("GrenadeProjectile");
             if (grenadePrefab != null) networkManager.AddNetworkPrefab(grenadePrefab);
             else Debug.LogError("Grenade prefab was not found at Assets/Resources/GrenadeProjectile.prefab.");
+            GameObject coinPrefab = Resources.Load<GameObject>("Coin");
+            if (coinPrefab != null) networkManager.AddNetworkPrefab(coinPrefab);
+            else Debug.LogError("Coin prefab was not found at Assets/Resources/Coin.prefab.");
             networkManager.OnClientConnectedCallback += OnClientConnected;
             networkManager.OnClientDisconnectCallback += OnClientDisconnected;
         }
@@ -146,7 +149,7 @@ public sealed class MainMenuBootstrap : MonoBehaviour
         cardImage.color = new Color(0.075f, 0.11f, 0.16f, 0.98f);
 
         CreateLabel("Title", card, "HIDE & KILL", new Vector2(0, 255), new Vector2(520, 80), 46, FontStyle.Bold, new Color(0.94f, 0.97f, 1f));
-        CreateLabel("Subtitle", card, "Choose how to enter the game", new Vector2(0, 205), new Vector2(500, 38), 20, FontStyle.Normal, new Color(0.66f, 0.75f, 0.84f));
+        CreateLabel("Subtitle", card, "BEST GAME EVER!", new Vector2(0, 205), new Vector2(500, 38), 20, FontStyle.Normal, new Color(0.66f, 0.75f, 0.84f));
 
         CreateButton(card, "Host Game", new Vector2(0, 115), new Color(0.15f, 0.48f, 0.36f), StartHost);
         CreateButton(card, "Create Server", new Vector2(0, 35), new Color(0.17f, 0.31f, 0.48f), StartServer);

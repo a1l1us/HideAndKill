@@ -13,6 +13,7 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
     [SerializeField, Min(0f)] private float grapplePullAcceleration = 55f;
     [SerializeField, Min(0f)] private float grappleMaxPullSpeed = 25f;
     [SerializeField, Min(0f)] private float grappleDrainSeconds = 4f;
+    [SerializeField, Min(0.1f)] private float grappleStopRadius = 1.25f;
 
     private readonly NetworkVariable<bool> stimActive = new(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
     private readonly NetworkVariable<float> stimExpiry = new(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
@@ -26,9 +27,11 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
 
     private int observedRound = -1;
     private float serverGrappleCharge = 1f;
-    private float nextChargeReplication;
+    private float displayChargeAtLastSync = 1f;
+    private float displayChargeSyncTime;
     private Camera playerCamera;
     private LocalBuyMenu buyMenu;
+    private PlayerMeleeCombat meleeCombat;
     private bool previousGrappleHeld;
     private bool grappleRequestPending;
     private bool grappleFlyingServer;
@@ -58,7 +61,7 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
     private float StimDuration => rules != null ? rules.stimDurationSeconds : 10f;
     private float StimCooldown => rules != null ? rules.stimCooldownSeconds : 20f;
     private float GrappleMaxRange => rules != null ? rules.grappleMaxRange : 25f;
-    private float GrappleRechargeRate => rules != null ? rules.grappleRechargePerSecond : 0.75f;
+    private float GrappleRechargeRate => rules != null ? rules.grappleRechargePerSecond : 0.35f;
     public bool IsStimActive => stimActive.Value;
     public float StimSpeedMultiplier => rules != null ? rules.stimSpeedMultiplier : 1.2f;
     public bool RocketAvailable => rocketAvailable.Value;
@@ -74,17 +77,22 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
             return IsOwner || (manager != null && manager.IsClient && IsSpawned && OwnerClientId == manager.LocalClientId);
         }
     }
+    private bool IsStunned => meleeCombat != null && meleeCombat.IsStunned;
 
     private void Awake()
     {
         playerCamera = GetComponentInChildren<Camera>(true);
         buyMenu = GetComponent<LocalBuyMenu>();
+        meleeCombat = GetComponent<PlayerMeleeCombat>();
     }
 
     public override void OnNetworkSpawn()
     {
         if (buyMenu == null) buyMenu = GetComponent<LocalBuyMenu>();
         grappleActive.OnValueChanged += OnGrappleActiveChanged;
+        grappleCharge.OnValueChanged += OnGrappleChargeChanged;
+        displayChargeAtLastSync = grappleCharge.Value;
+        displayChargeSyncTime = Time.unscaledTime;
         if (IsServer)
         {
             rocketAvailable.Value = true;
@@ -98,6 +106,7 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
     public override void OnNetworkDespawn()
     {
         grappleActive.OnValueChanged -= OnGrappleActiveChanged;
+        grappleCharge.OnValueChanged -= OnGrappleChargeChanged;
         DestroyGrappleVisuals();
         if (rocketVisual != null) Destroy(rocketVisual);
         rocketVisual = null;
@@ -144,6 +153,12 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
             stimReadyAt.Value = now + StimCooldown;
         }
 
+        if (grappleActive.Value && Vector3.Distance(transform.position, grapplePoint.Value) <= grappleStopRadius)
+        {
+            grappleActive.Value = false;
+            grappleRechargeAt.Value = NetworkManager.Singleton.ServerTime.Time + 3d;
+        }
+
         if (grappleActive.Value)
         {
             serverGrappleCharge = Mathf.Max(0f, serverGrappleCharge - dt / Mathf.Max(0.1f, grappleDrainSeconds));
@@ -151,20 +166,19 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
             {
                 grappleActive.Value = false;
                 grappleRechargeAt.Value = NetworkManager.Singleton.ServerTime.Time + 3d;
-                nextChargeReplication = 0f;
             }
-            ReplicateGrappleCharge(false);
+            ReplicateGrappleCharge();
         }
         else if (serverGrappleCharge < 1f && NetworkManager.Singleton.ServerTime.Time >= grappleRechargeAt.Value)
         {
             serverGrappleCharge = Mathf.Min(1f, serverGrappleCharge + GrappleRechargeRate * dt);
-            ReplicateGrappleCharge(false);
+            ReplicateGrappleCharge();
         }
     }
 
     private void UpdateOwnerPowerInput()
     {
-        if (!IsLocalPowerOwner || !IsSpawned) return;
+        if (!IsLocalPowerOwner || !IsSpawned || IsStunned) return;
         Keyboard keyboard = Keyboard.current;
         bool grappleSelected = buyMenu != null && buyMenu.MainPower == "Grapple";
         bool held = grappleSelected && keyboard != null && keyboard.qKey.isPressed;
@@ -212,7 +226,7 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
     /// <summary>Owner movement controller applies a strong pull while the server-replicated grapple is active.</summary>
     public void ApplyGrapplePull(ref Vector3 velocity, float deltaTime)
     {
-        if (!IsOwner || !grappleActive.Value) return;
+        if (!IsOwner || !grappleActive.Value || Vector3.Distance(transform.position, grapplePoint.Value) <= grappleStopRadius) return;
         // Bias the pull upward slightly so a level wall anchor generates a
         // lift arc instead of dragging the capsule along the ground plane.
         Vector3 toward = grapplePoint.Value + Vector3.up * 1.25f - transform.position;
@@ -235,7 +249,7 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
     [ServerRpc(RequireOwnership = true)]
     private void GrappleServerRpc(Vector3 requestedOrigin, Vector3 direction, ServerRpcParams rpc = default)
     {
-        if (rpc.Receive.SenderClientId != OwnerClientId || !HasSelectedPower("Grapple") || GetHealth() <= 0 ||
+        if (rpc.Receive.SenderClientId != OwnerClientId || IsStunned || !HasSelectedPower("Grapple") || GetHealth() <= 0 ||
             MatchDirector.Instance == null || MatchDirector.Instance.Phase != MatchPhase.Combat ||
             grappleActive.Value || grappleFlyingServer || serverGrappleCharge <= 0.001f) return;
 
@@ -307,7 +321,7 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
     [ServerRpc(RequireOwnership = true)]
     private void StimServerRpc(ServerRpcParams rpc = default)
     {
-        if (rpc.Receive.SenderClientId != OwnerClientId || stimActive.Value || !HasSelectedPower("Stim") ||
+        if (rpc.Receive.SenderClientId != OwnerClientId || IsStunned || stimActive.Value || !HasSelectedPower("Stim") ||
             MatchDirector.Instance == null || MatchDirector.Instance.Phase != MatchPhase.Combat) return;
         float now = ServerNow;
         if (now < stimReadyAt.Value || GetHealth() <= 0) return;
@@ -318,7 +332,7 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
     [ServerRpc(RequireOwnership = true)]
     private void RocketServerRpc(Vector3 requestedAim, ServerRpcParams rpc = default)
     {
-        if (rpc.Receive.SenderClientId != OwnerClientId || !rocketAvailable.Value || !HasSelectedPower("Rocket") || GetHealth() <= 0 ||
+        if (rpc.Receive.SenderClientId != OwnerClientId || IsStunned || !rocketAvailable.Value || !HasSelectedPower("Rocket") || GetHealth() <= 0 ||
             MatchDirector.Instance == null || MatchDirector.Instance.Phase != MatchPhase.Combat) return;
         Vector3 aim = requestedAim.sqrMagnitude > 0.001f ? requestedAim.normalized : transform.forward;
         Vector3 origin = playerCamera != null ? playerCamera.transform.position + aim * 0.55f : transform.position + Vector3.up * 1.2f + aim * 0.55f;
@@ -360,7 +374,7 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
             PlayerTeamVisual victim = target.GetComponent<PlayerTeamVisual>();
             if (attackingTeam != 0 && victim != null && victim.TeamId == attackingTeam) continue;
             if (target.Health <= 0) continue;
-            target.ApplyDamageServer(rocketDamage, attackingTeam);
+            target.ApplyDamageServer(rocketDamage, attackingTeam, OwnerClientId);
             if (target.Health <= 0) killedEnemy = true;
         }
 
@@ -446,6 +460,7 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
         DestroyGrappleVisuals();
         hookVisual = CreateCylinder("Grapple Hook", new Color(0.25f, 0.85f, 1f, 1f));
         tetherVisual = CreateCylinder("Grapple Tether", new Color(0.25f, 0.85f, 1f, 0.8f));
+        tetherVisual.SetActive(false);
         hookStart = start;
         hookEnd = end;
         hookLaunchedAt = Time.time;
@@ -466,25 +481,39 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
         float t = Mathf.Clamp01((Time.time - hookLaunchedAt) / hookTravelTime);
         Vector3 point = Vector3.Lerp(hookStart, hookEnd, t);
         SetCylinderSegment(hookVisual.transform, point - (hookEnd - hookStart).normalized * 0.16f, point + (hookEnd - hookStart).normalized * 0.16f, 0.045f);
-        if (!hookDidHit && t >= 1f)
+        if (!hookDidHit && Vector3.Distance(hookStart, point) >= Vector3.Distance(hookStart, hookEnd) - 0.01f)
         {
             DestroyGrappleVisuals();
+            hookDidHit = false;
             return;
         }
 
-        if (!hookDidHit || !grappleActive.Value)
+        if (!hookDidHit) return;
+        if (!grappleFlying.Value && !grappleActive.Value)
         {
-            if (t >= 1f && !grappleActive.Value) DestroyGrappleVisuals();
+            DestroyGrappleVisuals();
+            hookDidHit = false;
             return;
         }
+        if (!grappleActive.Value) return;
 
-        Vector3 playerAnchor = transform.position + Vector3.up * 1.2f;
+        tetherVisual.SetActive(true);
+        CapsuleCollider capsule = GetComponent<CapsuleCollider>();
+        Vector3 playerAnchor = capsule != null ? transform.TransformPoint(capsule.center) : transform.position + Vector3.up * 0.9f;
         SetCylinderSegment(tetherVisual.transform, playerAnchor, hookEnd, 0.018f);
     }
 
     private void OnGrappleActiveChanged(bool wasActive, bool isActive)
     {
+        displayChargeAtLastSync = grappleCharge.Value;
+        displayChargeSyncTime = Time.unscaledTime;
         if (!isActive && !hookDidHit) DestroyGrappleVisuals();
+    }
+
+    private void OnGrappleChargeChanged(float previous, float current)
+    {
+        displayChargeAtLastSync = current;
+        displayChargeSyncTime = Time.unscaledTime;
     }
 
     private static GameObject CreateCylinder(string objectName, Color color)
@@ -517,11 +546,9 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
         tetherVisual = null;
     }
 
-    private void ReplicateGrappleCharge(bool force)
+    private void ReplicateGrappleCharge()
     {
-        if (!force && Time.time < nextChargeReplication && serverGrappleCharge > 0f && serverGrappleCharge < 1f) return;
         grappleCharge.Value = serverGrappleCharge;
-        nextChargeReplication = Time.time + 0.08f;
     }
 
     private bool HasSelectedPower(string power)
@@ -568,7 +595,10 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
         barRect.anchorMin = barRect.anchorMax = new Vector2(0.5f, 0.5f);
         barRect.anchoredPosition = new Vector2(0f, -43f);
         barRect.sizeDelta = new Vector2(180f, 15f);
-        bar.GetComponent<Image>().color = new Color(0.04f, 0.06f, 0.08f, 0.8f);
+        bar.GetComponent<Image>().color = Color.white;
+        Outline outline = bar.AddComponent<Outline>();
+        outline.effectColor = Color.black;
+        outline.effectDistance = Vector2.one;
 
         GameObject fill = new("Ability Fill", typeof(RectTransform), typeof(Image));
         fill.transform.SetParent(bar.transform, false);
@@ -578,10 +608,8 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
         fillRect.offsetMin = Vector2.zero;
         fillRect.offsetMax = Vector2.zero;
         cooldownFill = fill.GetComponent<Image>();
-        cooldownFill.color = new Color(0.2f, 0.85f, 0.95f, 0.95f);
-        cooldownFill.type = Image.Type.Filled;
-        cooldownFill.fillMethod = Image.FillMethod.Horizontal;
-        cooldownFill.fillOrigin = (int)Image.OriginHorizontal.Left;
+        cooldownFill.color = new Color(0.12f, 0.88f, 0.28f, 1f);
+        cooldownFill.type = Image.Type.Simple;
 
         GameObject textObject = new("Ability Status", typeof(RectTransform), typeof(Text));
         textObject.transform.SetParent(root.transform, false);
@@ -649,18 +677,27 @@ public sealed class PlayerPowerAbilities : NetworkBehaviour
         if (power == "Grapple")
         {
             cooldownBar.SetActive(true);
-            cooldownFill.fillAmount = Mathf.Clamp01(grappleCharge.Value);
-            abilityLabel.text = grappleFlying.Value ? "GRAPPLE FIRING" : grappleActive.Value ? "GRAPPLE ACTIVE" : grappleCharge.Value >= 0.999f ? "GRAPPLE READY" : "GRAPPLE RECHARGING";
+            abilityLabel.enabled = false;
+            float charge = grappleCharge.Value;
+            if (grappleActive.Value)
+                charge = Mathf.Max(0f, displayChargeAtLastSync - (Time.unscaledTime - displayChargeSyncTime) / Mathf.Max(0.1f, grappleDrainSeconds));
+            charge = Mathf.Clamp01(charge);
+            RectTransform fillRect = cooldownFill.rectTransform;
+            fillRect.anchorMax = new Vector2(charge, 1f);
+            fillRect.offsetMax = Vector2.zero;
+            cooldownFill.color = charge <= 0.25f ? Color.red : charge <= 0.5f ? new Color(1f, 0.55f, 0.05f, 1f) : new Color(0.12f, 0.88f, 0.28f, 1f);
         }
         else if (power == "Stim")
         {
             cooldownBar.SetActive(false);
+            abilityLabel.enabled = true;
             float remaining = StimCooldownRemaining;
             abilityLabel.text = stimActive.Value ? "STIM ACTIVE" : remaining <= 0f ? "STIM READY" : $"STIM ON COOLDOWN: {Mathf.CeilToInt(remaining)}s";
         }
         else
         {
             cooldownBar.SetActive(false);
+            abilityLabel.enabled = true;
             abilityLabel.text = rocketAvailable.Value ? "ROCKET  1 / 1" : "ROCKET  0 / 1";
         }
     }

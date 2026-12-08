@@ -23,6 +23,9 @@ public sealed class PlayerCombat : NetworkBehaviour
     private readonly NetworkVariable<bool> reloading = new NetworkVariable<bool>(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
     private readonly NetworkVariable<float> cameraPitch = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
     private readonly NetworkVariable<float> cameraRoll = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
+    private readonly NetworkVariable<int> playerNumber = new NetworkVariable<int>(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private readonly NetworkVariable<int> kills = new NetworkVariable<int>(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private readonly NetworkVariable<int> deaths = new NetworkVariable<int>(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
     private Camera playerCamera;
     private GameObject hudObject;
@@ -36,17 +39,21 @@ public sealed class PlayerCombat : NetworkBehaviour
     public int ReserveAmmo => reserveAmmo.Value;
     public bool IsReloading => reloading.Value;
     public float AimPitch => cameraPitch.Value;
+    public int PlayerNumber => playerNumber.Value;
+    public int Kills => kills.Value;
+    public int Deaths => deaths.Value;
 
     private void Awake()
     {
         playerCamera = GetComponentInChildren<Camera>(true);
         if (GetComponent<LocalBuyMenu>() == null) gameObject.AddComponent<LocalBuyMenu>();
         if (GetComponent<PlayerThrowableAbilities>() == null) gameObject.AddComponent<PlayerThrowableAbilities>();
+        if (GetComponent<PlayerMeleeCombat>() == null) gameObject.AddComponent<PlayerMeleeCombat>();
     }
 
     public override void OnNetworkSpawn()
     {
-        health.OnValueChanged += OnIntegerChanged;
+        health.OnValueChanged += OnHealthChanged;
         magazineAmmo.OnValueChanged += OnIntegerChanged;
         reserveAmmo.OnValueChanged += OnIntegerChanged;
         reloading.OnValueChanged += OnReloadChanged;
@@ -58,16 +65,24 @@ public sealed class PlayerCombat : NetworkBehaviour
             health.Value = maxHealth;
             magazineAmmo.Value = 1;
             reserveAmmo.Value = 0;
+            RegisterPlayerNumberServer();
         }
 
-        if (IsOwner) CreateHud();
+        PlayerTeamVisual teamVisual = GetComponent<PlayerTeamVisual>();
+        if (teamVisual != null) teamVisual.SetDeadVisual(health.Value <= 0);
+
+        if (IsOwner)
+        {
+            CreateHud();
+            if (GetComponent<PlayerLocalMatchHud>() == null) gameObject.AddComponent<PlayerLocalMatchHud>();
+        }
         ApplyCameraAim();
         RefreshHud();
     }
 
     public override void OnNetworkDespawn()
     {
-        health.OnValueChanged -= OnIntegerChanged;
+        health.OnValueChanged -= OnHealthChanged;
         magazineAmmo.OnValueChanged -= OnIntegerChanged;
         reserveAmmo.OnValueChanged -= OnIntegerChanged;
         reloading.OnValueChanged -= OnReloadChanged;
@@ -80,6 +95,14 @@ public sealed class PlayerCombat : NetworkBehaviour
     {
         // Ownership can become available a frame after NGO spawn on listen hosts.
         if (IsOwner && hudObject == null) CreateHud();
+        if (IsOwner && GetComponent<PlayerLocalMatchHud>() == null) gameObject.AddComponent<PlayerLocalMatchHud>();
+        if (IsServer && playerNumber.Value == 0) RegisterPlayerNumberServer();
+    }
+
+    private void RegisterPlayerNumberServer()
+    {
+        if (!IsServer || playerNumber.Value != 0 || MatchDirector.Instance == null) return;
+        playerNumber.Value = MatchDirector.Instance.AssignPlayerNumberServer();
     }
 
     /// <summary>Called by the owning movement controller once per frame.</summary>
@@ -107,6 +130,8 @@ public sealed class PlayerCombat : NetworkBehaviour
     private void FireServerRpc(Vector3 aimDirection)
     {
         if (MatchDirector.Instance != null && MatchDirector.Instance.Phase != MatchPhase.Combat) return;
+        PlayerMeleeCombat melee = GetComponent<PlayerMeleeCombat>();
+        if (melee != null && melee.IsStunned) return;
         if (health.Value <= 0 || magazineAmmo.Value <= 0 || Time.time < nextFireTime) return;
 
         GameObject dartPrefab = Resources.Load<GameObject>("Dart");
@@ -163,7 +188,7 @@ public sealed class PlayerCombat : NetworkBehaviour
     }
 
     /// <summary>Resolves a dart impact. Armor absorbs one shot; otherwise the hit is lethal.</summary>
-    public bool ApplyShotServer(int attackingTeam, out bool armorBroken, out bool killed)
+    public bool ApplyShotServer(int attackingTeam, ulong attackerClientId, out bool armorBroken, out bool killed)
     {
         armorBroken = false;
         killed = false;
@@ -178,17 +203,60 @@ public sealed class PlayerCombat : NetworkBehaviour
         }
         health.Value = 0;
         killed = true;
+        RecordDeathServer(attackerClientId);
         return true;
     }
 
     /// <summary>Damage is applied only on the server and only to an opposing team.</summary>
-    public void ApplyDamageServer(int damage, int attackingTeam)
+    public void ApplyDamageServer(int damage, int attackingTeam, ulong attackerClientId = ulong.MaxValue)
     {
         if (!IsServer || damage <= 0 || health.Value <= 0) return;
 
         PlayerTeamVisual teamVisual = GetComponent<PlayerTeamVisual>();
         if (teamVisual != null && teamVisual.TeamId == attackingTeam) return;
+        int previousHealth = health.Value;
         health.Value = Mathf.Max(0, health.Value - damage);
+        if (previousHealth > 0 && health.Value == 0) RecordDeathServer(attackerClientId);
+    }
+
+    private void RecordDeathServer(ulong attackerClientId)
+    {
+        if (!IsServer) return;
+        deaths.Value++;
+        SpawnDeathCoinServer();
+        if (attackerClientId == ulong.MaxValue || attackerClientId == OwnerClientId || NetworkManager == null) return;
+        if (NetworkManager.ConnectedClients.TryGetValue(attackerClientId, out NetworkClient attacker) && attacker.PlayerObject != null)
+        {
+            PlayerCombat attackerCombat = attacker.PlayerObject.GetComponent<PlayerCombat>();
+            if (attackerCombat != null) attackerCombat.kills.Value++;
+        }
+    }
+
+    private void SpawnDeathCoinServer()
+    {
+        GameObject coinPrefab = Resources.Load<GameObject>("Coin");
+        if (coinPrefab == null)
+        {
+            Debug.LogError("Death coin prefab was not found at Assets/Resources/Coin.prefab.", this);
+            return;
+        }
+        PlayerTeamVisual team = GetComponent<PlayerTeamVisual>();
+        if (team == null || team.TeamId == 0) return;
+
+        CapsuleCollider capsule = GetComponent<CapsuleCollider>();
+        float halfHeight = capsule != null ? capsule.height * Mathf.Abs(transform.lossyScale.y) * 0.5f : 1f;
+        Vector3 coinPosition = transform.position + Vector3.down * Mathf.Max(0f, halfHeight - 0.3f);
+        GameObject coinObject = Instantiate(coinPrefab, coinPosition, Quaternion.identity);
+        CoinPickup coin = coinObject.GetComponent<CoinPickup>();
+        NetworkObject coinNetworkObject = coinObject.GetComponent<NetworkObject>();
+        if (coin == null || coinNetworkObject == null)
+        {
+            Debug.LogError("The Coin prefab needs CoinPickup and NetworkObject components.", coinObject);
+            Destroy(coinObject);
+            return;
+        }
+        coin.ConfigureServer(team.TeamId);
+        coinNetworkObject.Spawn(true);
     }
 
     private void OnCameraAimChanged(float previousValue, float newValue)
@@ -203,6 +271,12 @@ public sealed class PlayerCombat : NetworkBehaviour
     }
 
     private void OnIntegerChanged(int previousValue, int newValue) => RefreshHud();
+    private void OnHealthChanged(int previousValue, int newValue)
+    {
+        RefreshHud();
+        PlayerTeamVisual team = GetComponent<PlayerTeamVisual>();
+        if (team != null) team.SetDeadVisual(newValue <= 0);
+    }
     private void OnReloadChanged(bool previousValue, bool newValue) => RefreshHud();
 
     private void CreateHud()

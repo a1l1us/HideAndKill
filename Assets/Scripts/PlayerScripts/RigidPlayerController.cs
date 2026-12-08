@@ -193,7 +193,7 @@ public class RigidPlayerController : NetworkBehaviour
     [SerializeField] private float groundFriction = 8f;
     [Tooltip("Hard cap on horizontal speed in every state. Stops bhop / slide speed running away.")]
     [SerializeField] private float maxHorizontalSpeed = 25f;
-    [SerializeField] private float gravityMultiplier = 1f;
+    [SerializeField] private float gravityMultiplier = 1.5f;
     [SerializeField] private float maxFallSpeed = 50f;
 
     [Header("Jumping Attributes")]
@@ -359,6 +359,7 @@ public class RigidPlayerController : NetworkBehaviour
     // Weapon
     private PlayerCombat combat;
     private PlayerPowerAbilities powers;
+    private PlayerMeleeCombat meleeCombat;
 
     // Camera
     private float verticalRotation;
@@ -374,7 +375,7 @@ public class RigidPlayerController : NetworkBehaviour
     {
         get
         {
-            if (IsSpawned) return IsOwner;
+            if (IsSpawned) return IsOwner && (combat == null || combat.Health > 0);
 
             // Allow an unnetworked player to work offline, but do not simulate an unspawned
             // network prefab as a locally controlled player while a session is active.
@@ -395,6 +396,23 @@ public class RigidPlayerController : NetworkBehaviour
     public int ReserveAmmo => combat != null ? combat.ReserveAmmo : 0;
     public bool IsReloading => combat != null && combat.IsReloading;
 
+    /// <summary>Teleports the owning player to its map spawn and synchronizes the controller's yaw state.</summary>
+    public void ApplySpawnPose(Vector3 position, Quaternion rotation)
+    {
+        desiredYaw = rotation.eulerAngles.y;
+        verticalRotation = 0f;
+        cameraTilt = 0f;
+        transform.SetPositionAndRotation(position, rotation);
+        if (rb != null)
+        {
+            rb.position = position;
+            rb.rotation = rotation;
+            rb.linearVelocity = Vector3.zero;
+            rb.angularVelocity = Vector3.zero;
+        }
+        if (playerCam != null) playerCam.transform.localRotation = Quaternion.identity;
+    }
+
     // =====================================================================================
     //  Lifecycle / networking
     // =====================================================================================
@@ -407,6 +425,7 @@ public class RigidPlayerController : NetworkBehaviour
         if (pInputHandler == null) pInputHandler = GetComponentInChildren<PlayerInputHandler>(true);
         combat = GetComponent<PlayerCombat>();
         powers = GetComponent<PlayerPowerAbilities>();
+        meleeCombat = GetComponent<PlayerMeleeCombat>();
         if (powers == null) powers = gameObject.AddComponent<PlayerPowerAbilities>();
         if (pInputHandler == null)
         {
@@ -523,10 +542,54 @@ public class RigidPlayerController : NetworkBehaviour
     {
         if (!HasControl) return;
 
+        if (LeverObjective.IsLocalPlayerDefusing)
+        {
+            moveInput = Vector2.zero;
+            crouchHeld = false;
+            jumpHeld = false;
+            shootHeld = false;
+            shootPressed = false;
+            reloadHeld = false;
+            reloadPressed = false;
+            HandleRotation();
+            HandleCameraHeight();
+            return;
+        }
+
         ReadInput();
-        ReadPowerInput();
         HandleRotation();
         HandleCameraHeight();
+
+        if (meleeCombat != null && meleeCombat.IsParrying)
+        {
+            moveInput = Vector2.zero;
+            crouchHeld = false;
+            jumpHeld = false;
+            jumpBufferTimer = 0f;
+            slideBufferTimer = 0f;
+        }
+
+        if (meleeCombat != null && meleeCombat.IsStunned)
+        {
+            moveInput = Vector2.zero;
+            crouchHeld = false;
+            jumpHeld = false;
+            shootHeld = false;
+            shootPressed = false;
+            reloadHeld = false;
+            reloadPressed = false;
+            return;
+        }
+
+        ReadPowerInput();
+
+        Keyboard keyboard = Keyboard.current;
+        if (meleeCombat != null && keyboard != null)
+        {
+            if (keyboard.fKey.wasPressedThisFrame) meleeCombat.RequestMelee(playerCam != null ? playerCam.transform.forward : transform.forward);
+            if (keyboard.vKey.wasPressedThisFrame) meleeCombat.RequestParry();
+        }
+
         HandleWeapon();
     }
 
@@ -630,10 +693,27 @@ public class RigidPlayerController : NetworkBehaviour
         Quaternion facingRotation = Quaternion.Euler(0f, desiredYaw, 0f);
         rb.MoveRotation(facingRotation);
 
+        if (meleeCombat != null && meleeCombat.IsParrying)
+        {
+            moveInput = Vector2.zero;
+            crouchHeld = false;
+            jumpHeld = false;
+            jumpBufferTimer = 0f;
+            slideBufferTimer = 0f;
+        }
+
+        if (LeverObjective.IsLocalPlayerDefusing || (meleeCombat != null && meleeCombat.IsMovementLocked))
+        {
+            rb.linearVelocity = Vector3.zero;
+            rb.angularVelocity = Vector3.zero;
+            return;
+        }
+
         // Buy/wait phases freeze owner-simulated movement. Combat actions are
         // separately gated in PlayerCombat on the server.
         if (MatchDirector.Instance != null &&
-            (MatchDirector.Instance.Phase == MatchPhase.WaitingForPlayers || MatchDirector.Instance.Phase == MatchPhase.Buy))
+            (MatchDirector.Instance.Phase == MatchPhase.WaitingForPlayers || MatchDirector.Instance.Phase == MatchPhase.Buy ||
+             MatchDirector.Instance.Phase == MatchPhase.RoundIntermission))
         {
             rb.linearVelocity = Vector3.zero;
             return;
@@ -730,6 +810,7 @@ public class RigidPlayerController : NetworkBehaviour
         }
 
         ClampHorizontalSpeed(ref v);
+        if (meleeCombat != null) meleeCombat.ApplyMeleeSlow(ref v, dt);
         rb.linearVelocity = v;
 
         // 7) Resize the capsule for the current state (growing back up needs headroom) ----------------

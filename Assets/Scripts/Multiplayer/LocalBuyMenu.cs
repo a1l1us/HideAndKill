@@ -113,6 +113,11 @@ public sealed class LocalBuyMenu : NetworkBehaviour
         if (IsServer && amount > 0) cash.Value += amount;
     }
 
+    public void AwardCashServer(int amount)
+    {
+        if (IsServer && amount > 0) cash.Value += amount;
+    }
+
     /// <summary>Applies the penalty for a server-confirmed friendly-fire kill.</summary>
     public void ApplyTeamKillPenaltyServer(int amount = 100)
     {

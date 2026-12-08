@@ -13,6 +13,7 @@ public sealed class MatchRules : ScriptableObject
     [Min(0)] public int leverOpenAtRemainingSeconds = 90;
     [Min(1)] public int stealWindowSeconds = 30;
     [Min(1)] public int roundsToWin = 6;
+    [Min(0)] public float roundIntermissionSeconds = 3f;
 
     [Header("Stamina charges")]
     [Range(1, 5)] public int maxCharges = 5;
@@ -26,7 +27,7 @@ public sealed class MatchRules : ScriptableObject
     [Header("Powers")]
     [Min(0)] public float grappleMaxRange = 25f;
     [Min(0)] public float grappleSeconds = 4f;
-    [Min(0)] public float grappleRechargePerSecond = 0.75f;
+    [Min(0)] public float grappleRechargePerSecond = 0.35f;
     [Min(0)] public float stimDurationSeconds = 10f;
     [Min(0)] public float stimCooldownSeconds = 20f;
     [Min(1)] public float stimSpeedMultiplier = 1.2f;
